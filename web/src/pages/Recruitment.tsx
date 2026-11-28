@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../lib/api'
 import { P, useAuth } from '../lib/auth'
-import { useBranches, useDepartments, useEmployeeOptions, useLegalEntities, usePayrollGroups } from '../lib/lookups'
+import { useBranches, useDepartments, useEmployeeOptions, useHrMe, useLegalEntities, usePayrollGroups } from '../lib/lookups'
 import { Badge, Empty, ErrorBox, Field, FileLink, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../components/ui'
 import { OfferLetterPanel, OfferTemplateEditor } from '../components/OfferLetter'
+import { CandidateEmailDialog, CandidateEmailTemplates, InterviewFeedback, InterviewList, ScheduleInterview, type EmailKind, type Interview } from '../components/Hiring'
 
-type Req = { id: string; legalEntityId: string; reference: string; title: string; positionId?: string; departmentId?: string; branchId?: string; openings: number; salaryMin?: number; salaryMax?: number; employmentType: string; justification?: string; description?: string; status: string; closingDate?: string; requestedBy: string; isPublished: boolean; publishedAt?: string }
-type App = { id: string; firstName: string; lastName: string; email: string; phone?: string; source?: string; coverNote?: string; stage: string; cvFileId?: string; interviews: { scheduledAt: string; panel: string[]; score?: number; recommendation?: string; notes?: string }[]; offerBasic?: number; offerStartDate?: string; offerJobTitle?: string; offerStatus?: string; rejectionReason?: string; hiredEmployeeId?: string }
+type Req = { id: string; legalEntityId: string; reference: string; title: string; positionId?: string; departmentId?: string; branchId?: string; openings: number; salaryMin?: number; salaryMax?: number; employmentType: string; justification?: string; description?: string; status: string; closingDate?: string; requestedBy: string; isPublished: boolean; publishedAt?: string; hiringManagerEmployeeId?: string }
+type App = { id: string; firstName: string; lastName: string; email: string; phone?: string; source?: string; coverNote?: string; stage: string; cvFileId?: string; interviews: Interview[]; offerBasic?: number; offerStartDate?: string; offerJobTitle?: string; offerStatus?: string; rejectionReason?: string; hiredEmployeeId?: string }
 const stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected']
 
 /** Shown on the public careers page: posted, open and not past its closing date. */
@@ -15,22 +16,65 @@ const isLive = (r: Req) => r.isPublished && r.status === 'Open' && (!r.closingDa
 const careersUrl = (slug: string, jobId?: string) => `${window.location.origin}/careers/${slug}${jobId ? `/jobs/${jobId}` : ''}`
 
 export default function RecruitmentPage() {
-  const [tab, setTab] = useState<'pipeline' | 'onboarding' | 'template'>('pipeline')
+  const { can } = useAuth()
+  const hr = can(P.HrRecruitment)
+  const [tab, setTab] = useState<'pipeline' | 'mine' | 'onboarding' | 'template' | 'emails'>(hr ? 'pipeline' : 'mine')
+  const me = useHrMe()
+  if (!hr) return (
+    <>
+      <PageHead title="My hiring" sub="Candidates for the jobs you manage, and the interviews you sit on." />
+      <MyHiring />
+    </>
+  )
+  const mine = (me.data?.hiring ?? 0) > 0 || (me.data?.interviewsToScore ?? 0) > 0
   return (
     <>
       <PageHead title="Recruitment & onboarding" sub="Approved requisitions, applicant pipeline, offers and hire into the employee record with an onboarding checklist." />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'pipeline', label: 'Requisitions & pipeline' }, { id: 'onboarding', label: 'Onboarding' }, { id: 'template', label: 'Offer letter template' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'pipeline', label: 'Requisitions & pipeline' }, ...(mine ? [{ id: 'mine' as const, label: 'My hiring' }] : []), { id: 'onboarding', label: 'Onboarding' }, { id: 'emails', label: 'Candidate emails' }, { id: 'template', label: 'Offer letter template' }]} />
       {tab === 'pipeline' && <Pipeline />}
+      {tab === 'mine' && <MyHiring />}
       {tab === 'onboarding' && <Onboarding />}
+      {tab === 'emails' && <CandidateEmailTemplates />}
       {tab === 'template' && <OfferTemplateEditor />}
     </>
+  )
+}
+
+/** For hiring managers and interview panellists: their requisitions' pipelines, and interviews awaiting their feedback. */
+function MyHiring() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['my-hiring'], queryFn: () => api.get<{ requisitions: Req[]; interviews: { applicationId: string; candidate: string; jobTitle: string; reference: string; cvFileId?: string; interviews: Interview[] }[] }>('/api/payroll/recruitment/hiring') })
+  const [sel, setSel] = useState<string | null>(null)
+  const [feedback, setFeedback] = useState<{ applicationId: string; interview: Interview } | null>(null)
+  if (q.isLoading) return <Loading />
+  const reqs = q.data?.requisitions ?? []
+  const current = reqs.find(r => r.id === sel) ?? reqs[0]
+  return (
+    <div className="grid c2">
+      <ErrorBox error={q.error} />
+      {(q.data?.interviews.length ?? 0) > 0 && <div className="card" style={{ gridColumn: '1 / -1' }}>
+        <h2>Interviews you sit on</h2>
+        <table><thead><tr><th>Candidate</th><th>Job</th><th>When</th><th>Your feedback</th><th /></tr></thead>
+          <tbody>{q.data!.interviews.flatMap(x => x.interviews.map(i => <tr key={i.id}><td>{x.candidate}</td><td>{x.jobTitle} <span className="muted small mono">{x.reference}</span></td><td>{fmt.dateTime(i.scheduledAt)}<div className="small muted">{i.location || (i.meetingLink ? 'Online' : '')}</div></td>
+            <td>{i.score ? `${i.score}/5 · ${i.recommendation ?? ''}` : <Badge status="Pending">To give</Badge>}</td>
+            <td className="actions">{x.cvFileId && <FileLink id={x.cvFileId} label="CV" />}{i.meetingLink && <a className="btn sm" href={i.meetingLink} target="_blank" rel="noreferrer">Join</a>}<button className="btn sm" onClick={() => setFeedback({ applicationId: x.applicationId, interview: i })}>{i.score ? 'Edit feedback' : 'Give feedback'}</button></td></tr>))}</tbody></table>
+      </div>}
+      {reqs.length > 0 && <div className="card" style={{ gridColumn: '1 / -1' }}>
+        <h2>Jobs you are hiring for</h2>
+        <table><thead><tr><th>Reference</th><th>Title</th><th className="num">Openings</th><th>Status</th></tr></thead>
+          <tbody>{reqs.map(r => <tr key={r.id} className="clickable" onClick={() => setSel(r.id)} style={r.id === current?.id ? { fontWeight: 600 } : undefined}><td className="mono">{r.reference}</td><td>{r.title}</td><td className="num">{r.openings}</td><td><Badge status={r.status === 'Open' ? 'Open' : 'neutral'}>{r.status}</Badge></td></tr>)}</tbody></table>
+      </div>}
+      {current && <Applicants req={current} />}
+      {!reqs.length && !q.data?.interviews.length && <div className="card" style={{ gridColumn: '1 / -1' }}><Empty>Nothing to do here. HR names you as hiring manager on a requisition, or adds you to an interview panel.</Empty></div>}
+      {feedback && <InterviewFeedback applicationId={feedback.applicationId} interview={feedback.interview} onSaved={() => qc.invalidateQueries({ queryKey: ['my-hiring'] })} onClose={() => setFeedback(null)} />}
+    </div>
   )
 }
 
 function Pipeline() {
   const { can, user } = useAuth()
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['requisitions'], queryFn: () => api.get<{ requisition: Req; pipeline: Record<string, number> }[]>('/api/payroll/recruitment/requisitions') })
+  const q = useQuery({ queryKey: ['requisitions'], queryFn: () => api.get<{ requisition: Req; pipeline: Record<string, number>; hiringManager?: string }[]>('/api/payroll/recruitment/requisitions') })
   const [sel, setSel] = useState<string | null>(null)
   const [show, setShow] = useState(false)
   const approve = useMutation({ mutationFn: (id: string) => api.post(`/api/payroll/recruitment/requisitions/${id}/approve`), onSuccess: () => qc.invalidateQueries({ queryKey: ['requisitions'] }) })
@@ -40,8 +84,8 @@ function Pipeline() {
       <div className="card" style={{ gridColumn: '1 / -1' }}>
         <div className="toolbar"><h2 style={{ margin: 0 }}>Requisitions</h2><span style={{ flex: 1 }} /><button className="btn primary" onClick={() => setShow(true)}>New requisition</button></div>
         <ErrorBox error={q.error ?? approve.error} />
-        {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No requisitions.</Empty> : <table><thead><tr><th>Reference</th><th>Title</th><th className="num">Openings</th><th>Salary range</th><th>Pipeline</th><th>Status</th><th /></tr></thead>
-          <tbody>{q.data.map(({ requisition: r, pipeline }) => <tr key={r.id} className="clickable" onClick={() => setSel(r.id)} style={r.id === current?.id ? { fontWeight: 600 } : undefined}><td className="mono">{r.reference}</td><td>{r.title}{r.justification?.startsWith('[Over budget') && <div><Badge status="Warning">Over headcount budget</Badge></div>}</td><td className="num">{r.openings}</td><td>{r.salaryMin || r.salaryMax ? `${fmt.int(r.salaryMin)} – ${fmt.int(r.salaryMax)}` : '—'}</td>
+        {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No requisitions.</Empty> : <table><thead><tr><th>Reference</th><th>Title</th><th>Hiring manager</th><th className="num">Openings</th><th>Salary range</th><th>Pipeline</th><th>Status</th><th /></tr></thead>
+          <tbody>{q.data.map(({ requisition: r, pipeline, hiringManager }) => <tr key={r.id} className="clickable" onClick={() => setSel(r.id)} style={r.id === current?.id ? { fontWeight: 600 } : undefined}><td className="mono">{r.reference}</td><td>{r.title}{r.justification?.startsWith('[Over budget') && <div><Badge status="Warning">Over headcount budget</Badge></div>}</td><td>{hiringManager ?? <span className="muted">—</span>}</td><td className="num">{r.openings}</td><td>{r.salaryMin || r.salaryMax ? `${fmt.int(r.salaryMin)} – ${fmt.int(r.salaryMax)}` : '—'}</td>
             <td className="small">{stages.filter(s => pipeline[s]).map(s => `${s} ${pipeline[s]}`).join(' · ') || '—'}</td><td><Badge status={r.status === 'Open' ? 'Open' : r.status === 'Filled' ? 'Active' : r.status === 'PendingApproval' ? 'Pending' : 'neutral'}>{r.status}</Badge>{r.isPublished && <div className="small muted" style={{ marginTop: 2 }}>{isLive(r) ? 'On careers page' : r.status === 'PendingApproval' ? 'Posts when approved' : 'Posted, not showing'}</div>}</td>
             <td>{r.status === 'PendingApproval' && can(P.PayrollApprove) && r.requestedBy !== user?.id && <button className="btn sm primary" onClick={e => { e.stopPropagation(); approve.mutate(r.id) }}>Approve</button>}</td></tr>)}</tbody></table>}
       </div>
@@ -52,10 +96,10 @@ function Pipeline() {
 }
 
 function NewRequisition({ onClose }: { onClose: () => void }) {
-  const les = useLegalEntities(); const depts = useDepartments(); const branches = useBranches()
+  const les = useLegalEntities(); const depts = useDepartments(); const branches = useBranches(); const emps = useEmployeeOptions()
   const positions = useQuery({ queryKey: ['positions'], queryFn: () => api.get<{ id: string; code: string; title: string; vacancies: number }[]>('/api/payroll/positions') })
-  const [f, setF] = useState({ title: '', positionId: '', departmentId: '', branchId: '', openings: 1, salaryMin: '', salaryMax: '', employmentType: 'Permanent', justification: '', description: '', closingDate: '', isPublished: false })
-  const m = useMutation({ mutationFn: () => api.post('/api/payroll/recruitment/requisitions', { ...f, legalEntityId: les.data?.[0]?.id, positionId: f.positionId || null, departmentId: f.departmentId || null, branchId: f.branchId || null, closingDate: f.closingDate || null, salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null }), onSuccess: onClose })
+  const [f, setF] = useState({ title: '', positionId: '', departmentId: '', branchId: '', openings: 1, salaryMin: '', salaryMax: '', employmentType: 'Permanent', justification: '', description: '', closingDate: '', isPublished: false, hiringManagerEmployeeId: '' })
+  const m = useMutation({ mutationFn: () => api.post('/api/payroll/recruitment/requisitions', { ...f, legalEntityId: les.data?.[0]?.id, hiringManagerEmployeeId: f.hiringManagerEmployeeId || null, positionId: f.positionId || null, departmentId: f.departmentId || null, branchId: f.branchId || null, closingDate: f.closingDate || null, salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null }), onSuccess: onClose })
   return (
     <Modal title="New requisition" onClose={onClose}>
       <ErrorBox error={m.error} />
@@ -63,6 +107,7 @@ function NewRequisition({ onClose }: { onClose: () => void }) {
         <Field label="Job title *"><input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></Field>
         <Field label="Position"><select value={f.positionId} onChange={e => { const p = positions.data?.find(x => x.id === e.target.value); setF({ ...f, positionId: e.target.value, title: f.title || p?.title || '' }) }}><option value="">—</option>{positions.data?.map(p => <option key={p.id} value={p.id}>{p.code} {p.title} ({p.vacancies} vacant)</option>)}</select></Field>
         <Field label="Department"><select value={f.departmentId} onChange={e => setF({ ...f, departmentId: e.target.value })}><option value="">—</option>{depts.data?.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
+        <Field label="Hiring manager"><select value={f.hiringManagerEmployeeId} onChange={e => setF({ ...f, hiringManagerEmployeeId: e.target.value })}><option value="">{f.departmentId ? "The department's manager" : '—'}</option>{emps.data?.map(e => <option key={e.id} value={e.id}>{e.fullName}{e.jobTitle ? ` — ${e.jobTitle}` : ''}</option>)}</select></Field>
         <Field label="Openings"><input type="number" min={1} value={f.openings} onChange={e => setF({ ...f, openings: Number(e.target.value) })} /></Field>
         <Field label="Salary min"><input type="number" value={f.salaryMin} onChange={e => setF({ ...f, salaryMin: e.target.value })} /></Field>
         <Field label="Salary max"><input type="number" value={f.salaryMax} onChange={e => setF({ ...f, salaryMax: e.target.value })} /></Field>
@@ -81,15 +126,18 @@ function NewRequisition({ onClose }: { onClose: () => void }) {
 }
 
 function Applicants({ req }: { req: Req }) {
+  const { can } = useAuth()
+  const hr = can(P.HrRecruitment)
   const qc = useQueryClient()
+  const [manager, setManager] = useState(false)
   const q = useQuery({ queryKey: ['applications', req.id], queryFn: () => api.get<App[]>(`/api/payroll/recruitment/requisitions/${req.id}/applications`) })
   const [open, setOpen] = useState<App | null>(null)
   const [add, setAdd] = useState(false)
   const [posting, setPosting] = useState(false)
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['applications', req.id] }); qc.invalidateQueries({ queryKey: ['requisitions'] }) }
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['applications', req.id] }); qc.invalidateQueries({ queryKey: ['requisitions'] }); qc.invalidateQueries({ queryKey: ['my-hiring'] }) }
   return (
     <div className="card" style={{ gridColumn: '1 / -1' }}>
-      <div className="toolbar"><h2 style={{ margin: 0 }}>Applicants — {req.title} <span className="muted small mono">{req.reference}</span></h2><span style={{ flex: 1 }} />{!['Cancelled', 'Filled'].includes(req.status) && <button className="btn" onClick={() => setPosting(true)}>{req.isPublished ? 'Careers page posting' : 'Post on careers page'}</button>}{req.status === 'Open' && <button className="btn" onClick={() => setAdd(true)}>Add applicant</button>}</div>
+      <div className="toolbar"><h2 style={{ margin: 0 }}>Applicants — {req.title} <span className="muted small mono">{req.reference}</span></h2><span style={{ flex: 1 }} />{hr && <button className="btn" onClick={() => setManager(true)}>Hiring manager</button>}{hr && !['Cancelled', 'Filled'].includes(req.status) && <button className="btn" onClick={() => setPosting(true)}>{req.isPublished ? 'Careers page posting' : 'Post on careers page'}</button>}{hr && req.status === 'Open' && <button className="btn" onClick={() => setAdd(true)}>Add applicant</button>}</div>
       {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No applicants yet.</Empty> : (
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${stages.length}, minmax(140px, 1fr))`, gap: 8, overflowX: 'auto' }}>
           {stages.map(s => <div key={s}><h3>{s} ({q.data!.filter(a => a.stage === s).length})</h3>
@@ -99,7 +147,22 @@ function Applicants({ req }: { req: Req }) {
       {open && <ApplicantDialog a={open} req={req} onClose={() => { setOpen(null); refresh() }} />}
       {add && <AddApplicant req={req} onClose={() => { setAdd(false); refresh() }} />}
       {posting && <PostingDialog req={req} onClose={() => { setPosting(false); refresh() }} />}
+      {manager && <HiringManagerDialog req={req} onClose={() => { setManager(false); refresh() }} />}
     </div>
+  )
+}
+
+function HiringManagerDialog({ req, onClose }: { req: Req; onClose: () => void }) {
+  const emps = useEmployeeOptions()
+  const [id, setId] = useState(req.hiringManagerEmployeeId ?? '')
+  const m = useMutation({ mutationFn: () => api.post(`/api/payroll/recruitment/requisitions/${req.id}/hiring-manager`, { employeeId: id || null }), onSuccess: onClose })
+  return (
+    <Modal title={`Hiring manager — ${req.title}`} onClose={onClose}>
+      <ErrorBox error={m.error} />
+      <p className="small muted">The hiring manager follows this job's candidates, schedules interviews, records feedback and moves candidates on. They never see the salary range or offers. They are emailed when named.</p>
+      <Field label="Hiring manager"><select value={id} onChange={e => setId(e.target.value)}><option value="">— None —</option>{emps.data?.map(e => <option key={e.id} value={e.id}>{e.fullName}{e.jobTitle ? ` — ${e.jobTitle}` : ''}</option>)}</select></Field>
+      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={m.isPending} onClick={() => m.mutate()}>Save</button></div>
+    </Modal>
   )
 }
 
@@ -151,13 +214,19 @@ function AddApplicant({ req, onClose }: { req: Req; onClose: () => void }) {
   )
 }
 
-function ApplicantDialog({ a, req, onClose }: { a: App; req: Req; onClose: () => void }) {
+function ApplicantDialog({ a: initial, req, onClose }: { a: App; req: Req; onClose: () => void }) {
+  const { can } = useAuth()
+  const hr = can(P.HrRecruitment)
+  const qc = useQueryClient()
+  const live = useQuery({ queryKey: ['application', initial.id], queryFn: async () => (await api.get<App[]>(`/api/payroll/recruitment/requisitions/${req.id}/applications`)).find(x => x.id === initial.id) ?? initial, initialData: initial })
+  const a = live.data
+  const reload = () => { qc.invalidateQueries({ queryKey: ['application', a.id] }); qc.invalidateQueries({ queryKey: ['applications', req.id] }) }
   const les = useLegalEntities()
   const groups = usePayrollGroups(les.data?.[0]?.id)
-  const emps = useEmployeeOptions()
-  const stage = useMutation({ mutationFn: (s: string) => api.post(`/api/payroll/recruitment/applications/${a.id}/stage`, { stage: s }), onSuccess: onClose })
-  const [iv, setIv] = useState({ scheduledAt: '', panel: '', score: '', recommendation: '' })
-  const interview = useMutation({ mutationFn: () => api.post(`/api/payroll/recruitment/applications/${a.id}/interviews`, { scheduledAt: new Date(iv.scheduledAt).toISOString(), panel: iv.panel.split(',').map(x => x.trim()).filter(Boolean), score: iv.score ? Number(iv.score) : null, recommendation: iv.recommendation }), onSuccess: onClose })
+  const emps = useEmployeeOptions(hr)
+  const [email, setEmail] = useState<{ kind: EmailKind; interviewId?: string } | null>(null)
+  const stage = useMutation({ mutationFn: (s: string) => api.post(`/api/payroll/recruitment/applications/${a.id}/stage`, { stage: s }), onSuccess: () => { reload(); setEmail({ kind: 'Progression' }) } })
+  const [scheduling, setScheduling] = useState(false)
   const [offer, setOffer] = useState({ basic: a.offerBasic ?? req.salaryMin ?? 0, startDate: a.offerStartDate ?? '', jobTitle: a.offerJobTitle ?? req.title, status: a.offerStatus ?? 'Sent' })
   const saveOffer = useMutation({ mutationFn: () => api.post(`/api/payroll/recruitment/applications/${a.id}/offer`, offer), onSuccess: onClose })
   const [hire, setHire] = useState({ employeeNumber: '', payrollGroupId: '', reportingManagerId: '', probationMonths: 6 })
@@ -165,25 +234,27 @@ function ApplicantDialog({ a, req, onClose }: { a: App; req: Req; onClose: () =>
   const [reject, setReject] = useState(false)
   const closed = a.stage === 'Hired' || a.stage === 'Rejected'
   return (
-    <Modal title={`${a.firstName} ${a.lastName}`} onClose={onClose} width={760}>
-      <dl className="kv"><dt>Contact</dt><dd>{a.email} · {a.phone ?? '—'}</dd><dt>Source</dt><dd>{a.source ?? '—'}</dd><dt>Stage</dt><dd><Badge status="neutral">{a.stage}</Badge> {a.rejectionReason && <span className="muted small">({a.rejectionReason})</span>}</dd><dt>CV</dt><dd>{a.cvFileId ? <FileLink id={a.cvFileId} label="Download CV" /> : '—'}</dd>{a.coverNote && <><dt>Cover note</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{a.coverNote}</dd></>}</dl>
-      <ErrorBox error={stage.error ?? interview.error ?? saveOffer.error ?? doHire.error} />
+    <Modal title={`${a.firstName} ${a.lastName}`} onClose={onClose} width={820}>
+      <dl className="kv"><dt>Contact</dt><dd>{a.email} · {a.phone ?? '—'}</dd><dt>Source</dt><dd>{a.source ?? '—'}</dd><dt>Stage</dt><dd><Badge status="neutral">{a.stage}</Badge> {a.rejectionReason && <span className="muted small">({a.rejectionReason})</span>}</dd><dt>CV</dt><dd>{a.cvFileId ? <FileLink id={a.cvFileId} label="View CV" /> : '—'}</dd>{a.coverNote && <><dt>Cover note</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{a.coverNote}</dd></>}</dl>
+      <ErrorBox error={stage.error ?? saveOffer.error ?? doHire.error} />
       {!closed && <div className="toolbar" style={{ marginTop: 10 }}><span className="small muted">Move to</span>{['Screening', 'Interview'].filter(s => s !== a.stage).map(s => <button key={s} className="btn sm" onClick={() => stage.mutate(s)}>{s}</button>)}<button className="btn sm danger" onClick={() => setReject(true)}>Reject</button></div>}
-      <h3 style={{ marginTop: 12 }}>Interviews</h3>
-      {a.interviews.length === 0 ? <p className="small muted">None recorded.</p> : <table><tbody>{a.interviews.map((i, k) => <tr key={k}><td>{fmt.dateTime(i.scheduledAt)}</td><td>{i.panel.join(', ')}</td><td>{i.score ? `${i.score}/5` : ''}</td><td style={{ whiteSpace: 'normal' }}>{i.recommendation}</td></tr>)}</tbody></table>}
-      {!closed && <div className="toolbar"><input type="datetime-local" value={iv.scheduledAt} onChange={e => setIv({ ...iv, scheduledAt: e.target.value })} aria-label="Interview time" /><input placeholder="Panel (comma separated)" value={iv.panel} onChange={e => setIv({ ...iv, panel: e.target.value })} aria-label="Panel" /><input type="number" min={1} max={5} placeholder="Score" value={iv.score} onChange={e => setIv({ ...iv, score: e.target.value })} style={{ width: 70 }} aria-label="Score" /><input placeholder="Recommendation" value={iv.recommendation} onChange={e => setIv({ ...iv, recommendation: e.target.value })} aria-label="Recommendation" /><button className="btn sm" disabled={!iv.scheduledAt} onClick={() => interview.mutate()}>Record</button></div>}
-      {!closed && <><h3 style={{ marginTop: 12 }}>Offer</h3>
+      {a.stage === 'Rejected' && <div className="toolbar" style={{ marginTop: 10 }}><button className="btn sm" onClick={() => setEmail({ kind: 'Rejection' })}>Email the candidate</button></div>}
+      <div className="toolbar" style={{ marginTop: 12 }}><h3 style={{ margin: 0 }}>Interviews</h3><span style={{ flex: 1 }} />{!closed && !scheduling && <button className="btn sm" onClick={() => setScheduling(true)}>Schedule interview</button>}</div>
+      <InterviewList applicationId={a.id} interviews={a.interviews} canInvite={!closed} onChange={reload} onInvite={id => setEmail({ kind: 'InterviewInvitation', interviewId: id })} />
+      {scheduling && <ScheduleInterview applicationId={a.id} onScheduled={id => { setScheduling(false); reload(); setEmail({ kind: 'InterviewInvitation', interviewId: id }) }} />}
+      {hr && !closed && <><h3 style={{ marginTop: 12 }}>Offer</h3>
         <div className="toolbar"><input type="number" value={offer.basic} onChange={e => setOffer({ ...offer, basic: Number(e.target.value) })} aria-label="Basic salary" style={{ width: 120 }} /><input type="date" value={offer.startDate} onChange={e => setOffer({ ...offer, startDate: e.target.value })} aria-label="Start date" /><input value={offer.jobTitle} onChange={e => setOffer({ ...offer, jobTitle: e.target.value })} aria-label="Job title" /><select value={offer.status} onChange={e => setOffer({ ...offer, status: e.target.value })} aria-label="Offer status">{['Draft', 'Sent', 'Accepted', 'Declined'].map(s => <option key={s}>{s}</option>)}</select><button className="btn sm" disabled={!offer.startDate} onClick={() => saveOffer.mutate()}>Save offer</button></div>
         {req.salaryMax && <p className="small muted">Approved range {fmt.int(req.salaryMin)} – {fmt.int(req.salaryMax)}.</p>}</>}
-      {(a.stage === 'Offer' || a.offerBasic) && a.stage !== 'Rejected' && <OfferLetterPanel applicationId={a.id} offerReady={!!a.offerBasic && !!a.offerStartDate} candidate={`${a.firstName} ${a.lastName}`} />}
-      {a.stage === 'Offer' && a.offerStatus === 'Accepted' && <div className="card" style={{ marginTop: 12 }}><h3>Hire</h3>
+      {hr && (a.stage === 'Offer' || a.offerBasic) && a.stage !== 'Rejected' && <OfferLetterPanel applicationId={a.id} offerReady={!!a.offerBasic && !!a.offerStartDate} candidate={`${a.firstName} ${a.lastName}`} />}
+      {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && <div className="card" style={{ marginTop: 12 }}><h3>Hire</h3>
         <div className="form-grid"><Field label="Employee number *"><input value={hire.employeeNumber} onChange={e => setHire({ ...hire, employeeNumber: e.target.value })} /></Field>
           <Field label="Payroll group"><select value={hire.payrollGroupId || groups.data?.[0]?.id} onChange={e => setHire({ ...hire, payrollGroupId: e.target.value })}>{groups.data?.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
           <Field label="Reports to"><select value={hire.reportingManagerId} onChange={e => setHire({ ...hire, reportingManagerId: e.target.value })}><option value="">—</option>{emps.data?.map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select></Field>
           <Field label="Probation (months, max 12 incl. extension — s.42)"><input type="number" min={0} max={12} value={hire.probationMonths} onChange={e => setHire({ ...hire, probationMonths: Number(e.target.value) })} /></Field></div>
         <button className="btn primary" disabled={!hire.employeeNumber || doHire.isPending} onClick={() => doHire.mutate()}>Create employee &amp; onboarding</button></div>}
       {a.hiredEmployeeId && <div className="alert ok">Hired. Complete the onboarding checklist and statutory details on the employee record.</div>}
-      {reject && <ReasonDialog title="Reject applicant" label="Reason" required danger confirmLabel="Reject" onClose={() => setReject(false)} onConfirm={t => api.post(`/api/payroll/recruitment/applications/${a.id}/stage`, { stage: 'Rejected', reason: t }).then(onClose)} />}
+      {reject && <ReasonDialog title="Reject applicant" label="Reason (internal, never sent to the candidate)" required danger confirmLabel="Reject" onClose={() => setReject(false)} onConfirm={t => api.post(`/api/payroll/recruitment/applications/${a.id}/stage`, { stage: 'Rejected', reason: t }).then(() => { setReject(false); reload(); setEmail({ kind: 'Rejection' }) })} />}
+      {email && <CandidateEmailDialog applicationId={a.id} kind={email.kind} interviewId={email.interviewId} onClose={() => { setEmail(null); reload() }} />}
     </Modal>
   )
 }

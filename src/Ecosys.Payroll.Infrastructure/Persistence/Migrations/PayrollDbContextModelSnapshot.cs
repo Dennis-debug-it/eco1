@@ -2233,6 +2233,75 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.ToTable("benefit_enrolments", (string)null);
                 });
 
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Hr.CandidateEmailTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("body");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("LegalEntityId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("legal_entity_id");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("subject");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_candidate_email_templates");
+
+                    b.HasIndex("LegalEntityId")
+                        .HasDatabaseName("ix_candidate_email_templates_legal_entity_id");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_candidate_email_templates_tenant_id");
+
+                    b.HasIndex("LegalEntityId", "Kind")
+                        .IsUnique()
+                        .HasDatabaseName("ix_candidate_email_templates_legal_entity_id_kind");
+
+                    b.ToTable("candidate_email_templates", (string)null);
+                });
+
             modelBuilder.Entity("Ecosys.Payroll.Domain.Hr.CompensationReview", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3624,6 +3693,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("employment_type");
 
+                    b.Property<Guid?>("HiringManagerEmployeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("hiring_manager_employee_id");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -3693,6 +3766,9 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id")
                         .HasName("pk_job_requisitions");
+
+                    b.HasIndex("HiringManagerEmployeeId")
+                        .HasDatabaseName("ix_job_requisitions_hiring_manager_employee_id");
 
                     b.HasIndex("LegalEntityId")
                         .HasDatabaseName("ix_job_requisitions_legal_entity_id");
@@ -7580,6 +7656,18 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("AttachmentContent")
+                        .HasColumnType("text")
+                        .HasColumnName("attachment_content");
+
+                    b.Property<string>("AttachmentContentType")
+                        .HasColumnType("text")
+                        .HasColumnName("attachment_content_type");
+
+                    b.Property<string>("AttachmentName")
+                        .HasColumnType("text")
+                        .HasColumnName("attachment_name");
+
                     b.Property<int>("Attempts")
                         .HasColumnType("integer")
                         .HasColumnName("attempts");
@@ -9149,6 +9237,16 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_benefit_enrolments_medical_schemes_medical_scheme_id");
+                });
+
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Hr.CandidateEmailTemplate", b =>
+                {
+                    b.HasOne("Ecosys.Payroll.Domain.Organisation.LegalEntity", null)
+                        .WithMany()
+                        .HasForeignKey("LegalEntityId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_candidate_email_templates_legal_entities_legal_entity_id");
                 });
 
             modelBuilder.Entity("Ecosys.Payroll.Domain.Hr.CompensationReview", b =>

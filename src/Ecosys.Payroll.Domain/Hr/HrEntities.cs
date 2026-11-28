@@ -395,6 +395,11 @@ public class JobRequisition : LegalEntityScopedEntity
     public DateTimeOffset? PublishedAt { get; set; }
     public Guid RequestedBy { get; set; }
     public Guid? ApprovedBy { get; set; }
+    /// <summary>
+    /// The manager who owns the hire (defaults to the department's manager). Sees this requisition's pipeline, schedules
+    /// interviews, gives feedback and moves candidates, without HR's recruitment permission. Never sees the salary range.
+    /// </summary>
+    public Guid? HiringManagerEmployeeId { get; set; }
 }
 
 public enum ApplicationStage { Applied, Screening, Interview, Offer, Hired, Rejected, Withdrawn }
@@ -549,11 +554,37 @@ public class ContractDocument : LegalEntityScopedEntity
 
 public sealed class InterviewRecord
 {
+    /// <summary>Stable id for feedback and calendar invitations (backfilled for interviews recorded before it existed).</summary>
+    public Guid Id { get; set; } = Guid.NewGuid();
     public DateTimeOffset ScheduledAt { get; set; }
+    public int DurationMinutes { get; set; } = 60;
+    /// <summary>Where the candidate goes, e.g. "Head office, 3rd floor", or "Online".</summary>
+    public string? Location { get; set; }
+    /// <summary>Teams, Meet or Zoom link for an online interview.</summary>
+    public string? MeetingLink { get; set; }
+    /// <summary>Panel members' names, for display (and for panellists outside the employee list).</summary>
     public List<string> Panel { get; set; } = [];
+    /// <summary>Panel members on the employee list: they receive the calendar invitation and may record feedback.</summary>
+    public List<Guid> PanelEmployeeIds { get; set; } = [];
+    public DateTimeOffset? InvitedAt { get; set; }
     public int? Score { get; set; }
     public string? Recommendation { get; set; }
     public string? Notes { get; set; }
+    public string? FeedbackBy { get; set; }
+}
+
+/// <summary>Emails to candidates that HR can word for their organisation.</summary>
+public enum CandidateEmailKind { InterviewInvitation, Progression, Rejection }
+
+/// <summary>
+/// A legal entity's wording for a candidate email, with {placeholders} filled from the application. Without a saved row
+/// the built-in default is used. Never states pay: offers go through offer letters.
+/// </summary>
+public class CandidateEmailTemplate : LegalEntityScopedEntity
+{
+    public CandidateEmailKind Kind { get; set; }
+    public required string Subject { get; set; }
+    public required string Body { get; set; }
 }
 
 public class OnboardingTask : LegalEntityScopedEntity

@@ -19,14 +19,17 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
 {
     private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
 
-    public void Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null)
+    /// <summary>Queues a message and returns it (null when there is no recipient), so a caller can add an attachment.</summary>
+    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null)
     {
-        if (string.IsNullOrWhiteSpace(recipient)) return;
-        db.NotificationMessages.Add(new NotificationMessage
+        if (string.IsNullOrWhiteSpace(recipient)) return null;
+        var m = new NotificationMessage
         {
             TenantId = tenantId ?? tenant.RequireTenant(), Channel = channel, Recipient = recipient.Trim(), RecipientName = name, Template = template,
             Subject = subject, Body = body, EntityType = entityType, EntityId = entityId, NextAttemptAt = DateTimeOffset.UtcNow,
-        });
+        };
+        db.NotificationMessages.Add(m);
+        return m;
     }
 
     private void ToUser(User u, string template, string subject, string body, string entityType, Guid entityId)
@@ -113,7 +116,7 @@ public sealed class LogNotificationSender(ILogger<LogNotificationSender> log) : 
 {
     public Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
     {
-        log.LogInformation("Notification [{Channel}] to {Recipient}: {Subject}", m.Channel, FieldEncryptor.Mask(m.Recipient), m.Subject);
+        log.LogInformation("Notification [{Channel}] to {Recipient}: {Subject}{Attachment}", m.Channel, FieldEncryptor.Mask(m.Recipient), m.Subject, m.AttachmentName is null ? "" : $" (+ {m.AttachmentName})");
         return Task.FromResult<string?>("log");
     }
 }
@@ -132,6 +135,10 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
             {
                 channel = m.Channel.ToString().ToLowerInvariant(), to = m.Recipient, toName = m.RecipientName, template = m.Template,
                 subject = m.Subject, body = m.Body, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
+                attachments = m.AttachmentContent is null ? null : new[]
+                {
+                    new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },
+                },
             }),
         };
         if (config["Notifications:Ecosys:ApiKey"] is { Length: > 0 } key) req.Headers.Authorization = new("Bearer", key);

@@ -91,7 +91,7 @@ export default function App() {
     { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
     { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
     { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (hrSuite && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
-    { to: '/recruitment', label: 'Recruitment', show: can(P.HrRecruitment) && hrSuite },
+    { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: hrSuite && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
     { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
     { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff, section: 'HR' },
     { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && hrSuite },

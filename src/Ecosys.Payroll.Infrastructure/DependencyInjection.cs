@@ -82,6 +82,7 @@ public static class DependencyInjection
         services.AddScoped<Services.Hr.LearningService>();
         services.AddScoped<Services.Hr.DependantService>();
         services.AddScoped<Services.Hr.OfferLetterService>();
+        services.AddScoped<Services.Hr.CandidateEmailService>();
         services.AddScoped<Services.Hr.ContractService>();
         services.AddScoped<Services.Hr.HrOperationsService>();
         services.AddScoped<DataProtectionService>();

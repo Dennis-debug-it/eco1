@@ -44,4 +44,8 @@ public class NotificationMessage : TenantEntity
     public DateTimeOffset? SentAt { get; set; }
     public string? LastError { get; set; }
     public string? ProviderReference { get; set; }
+    /// <summary>One optional text attachment, e.g. an interview's calendar invitation (text/calendar).</summary>
+    public string? AttachmentName { get; set; }
+    public string? AttachmentContentType { get; set; }
+    public string? AttachmentContent { get; set; }
 }

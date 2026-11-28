@@ -15,7 +15,44 @@ namespace Ecosys.Payroll.Api.Endpoints;
 public sealed record StageBody(ApplicationStage Stage, string? Reason);
 public sealed record RequisitionStatusBody(RequisitionStatus Status);
 public sealed record PostingBody(bool Published, string? Description, DateOnly? ClosingDate, Guid? BranchId);
-public sealed record InterviewBody(DateTimeOffset ScheduledAt, List<string> Panel, int? Score, string? Recommendation, string? Notes);
+public sealed record InterviewBody(DateTimeOffset ScheduledAt, List<string>? Panel, int? Score, string? Recommendation, string? Notes,
+    int? DurationMinutes = null, string? Location = null, string? MeetingLink = null, List<Guid>? PanelEmployeeIds = null);
+public sealed record InterviewFeedbackBody(int? Score, string? Recommendation, string? Notes);
+public sealed record HiringManagerBody(Guid? EmployeeId);
+public sealed record CandidateEmailTemplateBody(string Subject, string Body);
+public sealed record CandidateEmailDraftBody(CandidateEmailKind Kind, Guid? InterviewId);
+public sealed record CandidateEmailSendBody(CandidateEmailKind Kind, Guid? InterviewId, string Subject, string Body);
+
+/// <summary>
+/// Recruitment access: HR (<c>hr.recruitment</c>) handles every requisition; a requisition's hiring manager handles its
+/// pipeline; interview panellists record feedback on their interviews. Neither managers nor panellists see pay unless they
+/// hold <c>salary.read</c>.
+/// </summary>
+public static class Hiring
+{
+    public static bool IsHr(ITenantContext ctx) => ctx.Has(Permissions.HrRecruitment);
+
+    public static bool IsHiringManager(ITenantContext ctx, JobRequisition r) => ctx.EmployeeId is { } me && r.HiringManagerEmployeeId == me;
+
+    public static bool IsPanellist(ITenantContext ctx, JobApplication a) => ctx.EmployeeId is { } me && a.Interviews.Any(i => i.PanelEmployeeIds.Contains(me));
+
+    public static async Task<JobRequisition> RequireHrOrHiringManagerAsync(ITenantContext ctx, PayrollDbContext db, Guid requisitionId, CancellationToken ct)
+    {
+        var r = await db.JobRequisitions.FirstOrDefaultAsync(x => x.Id == requisitionId, ct) ?? throw new NotFoundException(nameof(JobRequisition), requisitionId);
+        if (!IsHr(ctx) && !IsHiringManager(ctx, r)) throw new ForbiddenException("Only HR or this requisition's hiring manager can do this.");
+        return r;
+    }
+
+    /// <summary>An application as the caller may see it: the offered salary only with salary.read.</summary>
+    public static JobApplication View(ITenantContext ctx, JobApplication a)
+    {
+        if (!ctx.Has(Permissions.SalaryRead)) a.OfferBasic = null;
+        return a;
+    }
+
+    public static async Task<object?> ManagerAsync(PayrollDbContext db, Guid? employeeId, CancellationToken ct) => employeeId is not { } id ? null
+        : await db.Employees.Where(e => e.Id == id).Select(e => new { e.Id, e.EmployeeNumber, fullName = e.FirstName + " " + e.LastName, e.JobTitle }).FirstOrDefaultAsync(ct);
+}
 public sealed record OfferBody(decimal Basic, DateOnly StartDate, string? JobTitle, string Status);
 public sealed record DocumentMeta(Guid EmployeeId, DocumentCategory Category, string Title, DateOnly? IssuedOn, DateOnly? ExpiresOn, bool VisibleToEmployee);
 public sealed record DocumentVisibility(bool VisibleToEmployee);
@@ -50,6 +87,11 @@ public static class HrEndpoints
         {
             var team = await access.DirectReportsAsync(ct);
             var me = ctx.EmployeeId;
+            // Interviews on which I sit and haven't given feedback yet (panel lists live in each application's JSON).
+            var toScore = me is not { } myId ? 0 : (await db.JobApplications.AsNoTracking()
+                    .Where(a => a.Stage == ApplicationStage.Interview || a.Stage == ApplicationStage.Screening || a.Stage == ApplicationStage.Offer)
+                    .Select(a => a.Interviews).ToListAsync(ct))
+                .SelectMany(l => l).Count(i => i.PanelEmployeeIds.Contains(myId) && i.Score == null && i.ScheduledAt < DateTimeOffset.UtcNow.AddDays(1));
             return Results.Ok(new
             {
                 employeeId = me, directReports = team.Count,
@@ -60,6 +102,8 @@ public static class HrEndpoints
                 reviewsToComplete = await db.PerformanceReviews.CountAsync(r => team.Contains(r.EmployeeId) && (r.Status == ReviewStatus.ManagerReview || r.Status == ReviewStatus.SelfAssessment), ct),
                 feedbackRequested = me is null ? 0 : await db.FeedbackRequests.CountAsync(f => f.ProviderEmployeeId == me && f.Status == FeedbackStatus.Requested, ct),
                 myReviewOpen = me is not null && await db.PerformanceReviews.AnyAsync(r => r.EmployeeId == me && (r.Status == ReviewStatus.SelfAssessment || r.Status == ReviewStatus.Completed), ct),
+                interviewsToScore = toScore,
+                hiring = me is null ? 0 : await db.JobRequisitions.CountAsync(r => r.HiringManagerEmployeeId == me && (r.Status == RequisitionStatus.Open || r.Status == RequisitionStatus.PendingApproval || r.Status == RequisitionStatus.OnHold), ct),
             });
         }).RequireAuthorization();
         MapFiles(api); MapRecruitment(api); MapDocuments(api); MapCases(api); MapPositions(api); MapBenefits(api); MapExpenses(api); MapAssets(api); MapAnalytics(api);
@@ -87,6 +131,9 @@ public static class HrEndpoints
                 _ => Permissions.HrDocuments,
             };
             var allowed = ctx.Has(permission) || (f.EmployeeId is { } e && (access.IsSelf(e) && f.OwnerType != nameof(HrCase) || await access.IsLineManagerOfAsync(e, ct) && f.OwnerType is nameof(LeaveRequest) or nameof(ExpenseClaim)));
+            // A candidate's CV is open to the requisition's hiring manager and the interview panel.
+            if (!allowed && f.OwnerType == nameof(JobApplication) && f.OwnerId is { } appId && await db.JobApplications.FirstOrDefaultAsync(a => a.Id == appId, ct) is { } cvOf)
+                allowed = Hiring.IsPanellist(ctx, cvOf) || Hiring.IsHiringManager(ctx, await db.JobRequisitions.FirstAsync(r => r.Id == cvOf.JobRequisitionId, ct));
             if (f.OwnerType == nameof(EmployeeDocument) && access.IsSelf(f.EmployeeId ?? Guid.Empty) && !ctx.Has(permission))
                 allowed = await db.EmployeeDocuments.AnyAsync(d => d.StoredFileId == f.Id && d.VisibleToEmployee, ct);
             if (f.OwnerType == nameof(OfferLetter) && !ctx.Has(Permissions.SalaryRead)) allowed = false; // the letter states the salary
@@ -122,9 +169,15 @@ public static class HrEndpoints
             ctx.Require(Permissions.HrRecruitment);
             var reqs = await db.JobRequisitions.OrderByDescending(r => r.CreatedAt).ToListAsync(ct);
             var counts = await db.JobApplications.GroupBy(a => new { a.JobRequisitionId, a.Stage }).Select(x => new { x.Key.JobRequisitionId, x.Key.Stage, n = x.Count() }).ToListAsync(ct);
-            return Results.Ok(reqs.Select(r => new { requisition = r, pipeline = counts.Where(c => c.JobRequisitionId == r.Id).ToDictionary(c => c.Stage.ToString(), c => c.n) }));
+            var managerIds = reqs.Where(r => r.HiringManagerEmployeeId != null).Select(r => r.HiringManagerEmployeeId!.Value).Distinct().ToList();
+            var managers = await db.Employees.Where(e => managerIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.FirstName + " " + e.LastName, ct);
+            return Results.Ok(reqs.Select(r => new
+            {
+                requisition = r, pipeline = counts.Where(c => c.JobRequisitionId == r.Id).ToDictionary(c => c.Stage.ToString(), c => c.n),
+                hiringManager = r.HiringManagerEmployeeId is { } m && managers.TryGetValue(m, out var name) ? name : null,
+            }));
         });
-        g.MapPost("/requisitions", async (JobRequisition body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        g.MapPost("/requisitions", async (JobRequisition body, ITenantContext ctx, PayrollDbContext db, NotificationService notify, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.HrRecruitment); ctx.RequireLegalEntity(body.LegalEntityId);
             if (string.IsNullOrWhiteSpace(body.Title) || body.Openings < 1) throw new DomainException("Title and at least one opening are required.", "VALIDATION");
@@ -132,6 +185,13 @@ public static class HrEndpoints
             if (body.DepartmentId is { } d && !await db.Departments.AnyAsync(x => x.Id == d && x.LegalEntityId == body.LegalEntityId, ct)) throw new DomainException("Department is not valid for this legal entity.", "VALIDATION");
             if (body.BranchId is { } br && !await db.Branches.AnyAsync(x => x.Id == br && x.LegalEntityId == body.LegalEntityId, ct)) throw new DomainException("Branch is not valid for this legal entity.", "VALIDATION");
             ValidatePosting(body.IsPublished, body.Description, body.ClosingDate);
+            // The hiring manager owns the hire; without one, the department's manager does.
+            if (body.HiringManagerEmployeeId is { } hm)
+            {
+                if (!await db.Employees.AnyAsync(e => e.Id == hm && e.LegalEntityId == body.LegalEntityId && e.TerminationDate == null, ct)) throw new DomainException("The hiring manager must be a current employee of this legal entity.", "VALIDATION");
+            }
+            else if (body.DepartmentId is { } dept)
+                body.HiringManagerEmployeeId = await db.Departments.Where(x => x.Id == dept).Select(x => x.ManagerEmployeeId).FirstOrDefaultAsync(ct);
             if (body.PositionId is { } p)
             {
                 var pos = await db.Positions.FirstOrDefaultAsync(x => x.Id == p && x.LegalEntityId == body.LegalEntityId, ct) ?? throw new DomainException("Position not found.", "VALIDATION");
@@ -144,7 +204,8 @@ public static class HrEndpoints
             body.Id = Guid.NewGuid(); body.TenantId = ctx.RequireTenant(); body.Reference = $"REQ-{DateTime.UtcNow:yyyy}-{count:D3}"; body.Status = RequisitionStatus.PendingApproval; body.RequestedBy = ctx.RequireUser();
             body.Description = body.Description?.Trim(); body.PublishedAt = body.IsPublished ? DateTimeOffset.UtcNow : null; // listed once approved
             db.JobRequisitions.Add(body);
-            audit.Record("recruitment.requisition.created", nameof(JobRequisition), body.Id, new { body.Reference, body.Title, body.Openings, body.IsPublished }, body.LegalEntityId);
+            audit.Record("recruitment.requisition.created", nameof(JobRequisition), body.Id, new { body.Reference, body.Title, body.Openings, body.IsPublished, body.HiringManagerEmployeeId }, body.LegalEntityId);
+            await NotifyHiringManagerAsync(db, notify, body, ct);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/payroll/recruitment/requisitions/{body.Id}", body);
         });
@@ -194,10 +255,49 @@ public static class HrEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(r);
         });
-        g.MapGet("/requisitions/{id:guid}/applications", async (Guid id, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        g.MapPost("/requisitions/{id:guid}/hiring-manager", async (Guid id, HiringManagerBody body, ITenantContext ctx, PayrollDbContext db, NotificationService notify, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.HrRecruitment);
-            return Results.Ok(await db.JobApplications.Where(a => a.JobRequisitionId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct));
+            var r = await db.JobRequisitions.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobRequisition), id);
+            if (body.EmployeeId is { } e && !await db.Employees.AnyAsync(x => x.Id == e && x.LegalEntityId == r.LegalEntityId && x.TerminationDate == null, ct))
+                throw new DomainException("The hiring manager must be a current employee of this legal entity.", "VALIDATION");
+            if (r.HiringManagerEmployeeId == body.EmployeeId) return Results.Ok(r);
+            r.HiringManagerEmployeeId = body.EmployeeId;
+            audit.Record("recruitment.requisition.hiring_manager", nameof(JobRequisition), id, new { body.EmployeeId }, r.LegalEntityId);
+            await NotifyHiringManagerAsync(db, notify, r, ct);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(r);
+        });
+        // Names and job titles for choosing an interview panel: HR, or anyone managing a requisition.
+        g.MapGet("/panel-options", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            if (!Hiring.IsHr(ctx) && !(ctx.EmployeeId is { } me && await db.JobRequisitions.AnyAsync(r => r.HiringManagerEmployeeId == me, ct)))
+                throw new ForbiddenException("Only HR or a hiring manager can choose an interview panel.");
+            return Results.Ok(await db.Employees.Where(e => e.TerminationDate == null).OrderBy(e => e.FirstName).ThenBy(e => e.LastName)
+                .Select(e => new { e.Id, e.EmployeeNumber, fullName = e.FirstName + " " + e.LastName, e.JobTitle }).ToListAsync(ct));
+        });
+        // The caller's own hiring: requisitions they manage, and candidates they interview. No salary figures.
+        g.MapGet("/hiring", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            if (ctx.EmployeeId is not { } me) return Results.Ok(new { requisitions = Array.Empty<object>(), interviews = Array.Empty<object>() });
+            var mine = await db.JobRequisitions.Where(r => r.HiringManagerEmployeeId == me && r.Status != RequisitionStatus.Cancelled).OrderByDescending(r => r.CreatedAt)
+                .Select(r => new { r.Id, r.LegalEntityId, r.Reference, r.Title, r.Openings, r.Status, r.DepartmentId, r.Description, r.ClosingDate }).ToListAsync(ct);
+            // Panel membership lives in each application's interview list, so check the open requisitions' candidates.
+            var live = await db.JobApplications.Where(a => a.Stage != ApplicationStage.Hired && a.Stage != ApplicationStage.Rejected && a.Stage != ApplicationStage.Withdrawn)
+                .Join(db.JobRequisitions.Where(r => r.Status == RequisitionStatus.Open || r.Status == RequisitionStatus.OnHold), a => a.JobRequisitionId, r => r.Id, (a, r) => new { a, r.Title, r.Reference })
+                .AsNoTracking().ToListAsync(ct);
+            var panels = live.Where(x => x.a.Interviews.Any(i => i.PanelEmployeeIds.Contains(me))).Select(x => new
+            {
+                applicationId = x.a.Id, x.a.JobRequisitionId, candidate = $"{x.a.FirstName} {x.a.LastName}", jobTitle = x.Title, x.Reference, x.a.CvFileId,
+                interviews = x.a.Interviews.Where(i => i.PanelEmployeeIds.Contains(me)).OrderBy(i => i.ScheduledAt),
+            });
+            return Results.Ok(new { requisitions = mine, interviews = panels });
+        });
+        g.MapGet("/requisitions/{id:guid}/applications", async (Guid id, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, id, ct);
+            var apps = await db.JobApplications.AsNoTracking().Where(a => a.JobRequisitionId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
+            return Results.Ok(apps.Select(a => Hiring.View(ctx, a)));
         });
         g.MapPost("/requisitions/{id:guid}/applications", async (Guid id, HttpRequest http, ITenantContext ctx, PayrollDbContext db, FileStore files, AuditService audit, CancellationToken ct) =>
         {
@@ -216,25 +316,79 @@ public static class HrEndpoints
         }).DisableAntiforgery();
         g.MapPost("/applications/{id:guid}/stage", async (Guid id, StageBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
         {
-            ctx.Require(Permissions.HrRecruitment);
             var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            if (body.Stage == ApplicationStage.Offer && !Hiring.IsHr(ctx)) throw new ForbiddenException("HR makes the offer.");
             if (a.Stage is ApplicationStage.Hired) throw new InvalidStateException("The applicant has been hired.");
             if (body.Stage == ApplicationStage.Hired) throw new DomainException("Use the hire action.", "VALIDATION");
             if (body.Stage == ApplicationStage.Rejected && string.IsNullOrWhiteSpace(body.Reason)) throw new DomainException("Record a reason for rejecting.", "VALIDATION");
             a.Stage = body.Stage; if (body.Stage == ApplicationStage.Rejected) a.RejectionReason = body.Reason;
             audit.Record("recruitment.application.stage", nameof(JobApplication), id, new { body.Stage }, a.LegalEntityId);
             await db.SaveChangesAsync(ct);
-            return Results.Ok(a);
+            return Results.Ok(Hiring.View(ctx, a));
         });
-        g.MapPost("/applications/{id:guid}/interviews", async (Guid id, InterviewBody body, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        g.MapPost("/applications/{id:guid}/interviews", async (Guid id, InterviewBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        {
+            var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            if (a.Stage is ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn) throw new InvalidStateException($"The application is {a.Stage.ToString().ToLowerInvariant()}.");
+            if (body.Score is < 1 or > 5) throw new DomainException("Score must be 1–5.", "VALIDATION");
+            var minutes = body.DurationMinutes ?? 60;
+            if (minutes is < 10 or > 480) throw new DomainException("An interview lasts between 10 minutes and 8 hours.", "VALIDATION");
+            var link = string.IsNullOrWhiteSpace(body.MeetingLink) ? null : body.MeetingLink.Trim();
+            if (link is not null && !(Uri.TryCreate(link, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps)) throw new DomainException("The meeting link must be an https:// address.", "VALIDATION");
+            var panelIds = (body.PanelEmployeeIds ?? []).Distinct().ToList();
+            var panel = await db.Employees.Where(e => panelIds.Contains(e.Id) && e.LegalEntityId == a.LegalEntityId && e.TerminationDate == null)
+                .Select(e => new { e.Id, name = e.FirstName + " " + e.LastName }).ToListAsync(ct);
+            if (panel.Count != panelIds.Count) throw new DomainException("Panel members must be current employees of this legal entity.", "VALIDATION");
+            var names = panel.Select(p => p.name).Concat((body.Panel ?? []).Select(n => n.Trim()).Where(n => n.Length > 0)).Distinct().ToList();
+            var interview = new InterviewRecord
+            {
+                ScheduledAt = body.ScheduledAt, DurationMinutes = minutes, Location = string.IsNullOrWhiteSpace(body.Location) ? null : body.Location.Trim(), MeetingLink = link,
+                Panel = names, PanelEmployeeIds = panelIds, Score = body.Score, Recommendation = body.Recommendation, Notes = body.Notes,
+                FeedbackBy = body.Score is null && string.IsNullOrWhiteSpace(body.Recommendation) ? null : ctx.UserName,
+            };
+            a.Interviews = [.. a.Interviews, interview];
+            if (a.Stage is ApplicationStage.Applied or ApplicationStage.Screening) a.Stage = ApplicationStage.Interview;
+            audit.Record("recruitment.interview.scheduled", nameof(JobApplication), id, new { interviewId = interview.Id, interview.ScheduledAt, panel = panelIds.Count }, a.LegalEntityId);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(Hiring.View(ctx, a));
+        });
+        g.MapPost("/applications/{id:guid}/interviews/{interviewId:guid}/feedback", async (Guid id, Guid interviewId, InterviewFeedbackBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        {
+            var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            var iv = a.Interviews.FirstOrDefault(i => i.Id == interviewId) ?? throw new NotFoundException(nameof(InterviewRecord), interviewId);
+            var r = await db.JobRequisitions.FirstAsync(x => x.Id == a.JobRequisitionId, ct);
+            if (!Hiring.IsHr(ctx) && !Hiring.IsHiringManager(ctx, r) && !(ctx.EmployeeId is { } me && iv.PanelEmployeeIds.Contains(me)))
+                throw new ForbiddenException("Only HR, the hiring manager or the interview panel can record feedback.");
+            if (body.Score is < 1 or > 5) throw new DomainException("Score must be 1–5.", "VALIDATION");
+            if (body.Notes?.Length > 4000 || body.Recommendation?.Length > 500) throw new DomainException("Keep the feedback shorter.", "VALIDATION");
+            iv.Score = body.Score; iv.Recommendation = body.Recommendation?.Trim(); iv.Notes = body.Notes?.Trim(); iv.FeedbackBy = ctx.UserName;
+            a.Interviews = [.. a.Interviews]; // a new list, so the JSON column is saved
+            audit.Record("recruitment.interview.feedback", nameof(JobApplication), id, new { interviewId, body.Score }, a.LegalEntityId);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(Hiring.View(ctx, a));
+        });
+        // Candidate emails: wording per legal entity, then a draft HR can edit, then send.
+        g.MapGet("/email-templates", async (Guid legalEntityId, ITenantContext ctx, CandidateEmailService emails, CancellationToken ct) =>
         {
             ctx.Require(Permissions.HrRecruitment);
+            return Results.Ok(new { templates = await emails.TemplatesAsync(legalEntityId, ct), placeholders = CandidateEmailService.Placeholders });
+        });
+        g.MapPut("/email-templates/{kind}", async (CandidateEmailKind kind, Guid legalEntityId, CandidateEmailTemplateBody body, CandidateEmailService emails, CancellationToken ct) =>
+            Results.Ok(await emails.SaveTemplateAsync(legalEntityId, kind, body.Subject, body.Body, ct)));
+        g.MapPost("/applications/{id:guid}/email/draft", async (Guid id, CandidateEmailDraftBody body, ITenantContext ctx, PayrollDbContext db, CandidateEmailService emails, CancellationToken ct) =>
+        {
             var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
-            if (body.Score is < 1 or > 5) throw new DomainException("Score must be 1–5.", "VALIDATION");
-            a.Interviews = [.. a.Interviews, new InterviewRecord { ScheduledAt = body.ScheduledAt, Panel = body.Panel, Score = body.Score, Recommendation = body.Recommendation, Notes = body.Notes }];
-            if (a.Stage is ApplicationStage.Applied or ApplicationStage.Screening) a.Stage = ApplicationStage.Interview;
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(a);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            return Results.Ok(await emails.DraftAsync(a, body.Kind, body.InterviewId, ct));
+        });
+        g.MapPost("/applications/{id:guid}/email", async (Guid id, CandidateEmailSendBody body, ITenantContext ctx, PayrollDbContext db, CandidateEmailService emails, CancellationToken ct) =>
+        {
+            var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            await emails.SendAsync(a, body.Kind, body.InterviewId, body.Subject, body.Body, ct);
+            return Results.Ok(Hiring.View(ctx, a));
         });
         g.MapPost("/applications/{id:guid}/offer", async (Guid id, OfferBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit, OfferLetterService letters, CancellationToken ct) =>
         {
@@ -276,6 +430,15 @@ public static class HrEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(t);
         });
+    }
+
+    /// <summary>Tells a newly named hiring manager where to find the requisition. Queued; the caller saves.</summary>
+    private static async Task NotifyHiringManagerAsync(PayrollDbContext db, NotificationService notify, JobRequisition r, CancellationToken ct)
+    {
+        if (r.HiringManagerEmployeeId is not { } id || await db.Employees.Where(e => e.Id == id).Select(e => new { e.Email, e.FirstName }).FirstOrDefaultAsync(ct) is not { Email: { Length: > 0 } email } m) return;
+        notify.Enqueue(NotificationChannel.Email, email, m.FirstName, "recruitment.hiring_manager", $"You are the hiring manager for {r.Title}",
+            $"Hello {m.FirstName}, you are the hiring manager for {r.Title} ({r.Reference}). You can follow the candidates, schedule interviews and record feedback under Recruitment in Ecosys.",
+            nameof(JobRequisition), r.Id);
     }
 
     // =====================================================================================

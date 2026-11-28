@@ -48,6 +48,7 @@ function Overview({ employeeId }: { employeeId: string }) {
     (me.data?.pendingExpenses ?? 0) > 0 && `${me.data!.pendingExpenses} expense claim(s) from your team await your approval.`,
     (me.data?.pendingNominations ?? 0) > 0 && `${me.data!.pendingNominations} training nomination(s) await your approval.`,
     (me.data?.reviewsToComplete ?? 0) > 0 && `${me.data!.reviewsToComplete} team review(s) to complete.`,
+    (me.data?.interviewsToScore ?? 0) > 0 && `${me.data!.interviewsToScore} interview(s) need your feedback (under My hiring).`,
   ].filter(Boolean) as string[]
   return (
     <>
