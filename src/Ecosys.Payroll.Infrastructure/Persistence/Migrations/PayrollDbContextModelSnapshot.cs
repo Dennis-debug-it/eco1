@@ -8048,6 +8048,9 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId")
                         .HasDatabaseName("ix_payroll_audit_logs_tenant_id");
 
+                    b.HasIndex("ActorId", "OccurredAt")
+                        .HasDatabaseName("ix_payroll_audit_logs_actor_id_occurred_at");
+
                     b.HasIndex("EntityType", "EntityId")
                         .HasDatabaseName("ix_payroll_audit_logs_entity_type_entity_id");
 

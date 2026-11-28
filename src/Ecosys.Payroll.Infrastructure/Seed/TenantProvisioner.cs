@@ -45,6 +45,8 @@ public sealed class TenantProvisioner(PayrollDbContext db, TenantContext tenant,
 
         var t = new Tenant { Name = r.OrganisationName.Trim(), Slug = slug };
         db.Tenants.Add(t);
+        // Whoever asked (an operator in the console), recorded before the context switches to the new organisation.
+        var (actorId, actorName) = (tenant.UserId, tenant.UserName ?? "provisioning");
         tenant.TenantId = t.Id; tenant.UserName = "provisioning"; tenant.IsSystem = true;
 
         var le = new LegalEntity
@@ -81,7 +83,7 @@ public sealed class TenantProvisioner(PayrollDbContext db, TenantContext tenant,
             Roles = [Roles.TenantAdministrator], MustChangePassword = !chosen, PasswordChangedAt = chosen ? DateTimeOffset.UtcNow : null,
         };
         db.Users.Add(admin);
-        db.PayrollAuditLogs.Add(new Domain.Payroll.PayrollAuditLog { TenantId = t.Id, ActorName = "provisioning", Action = "tenant.provisioned", EntityType = nameof(Tenant), EntityId = t.Id, Details = $"{{\"slug\":\"{slug}\",\"admin\":\"{email}\"}}" });
+        db.PayrollAuditLogs.Add(new Domain.Payroll.PayrollAuditLog { TenantId = t.Id, ActorId = actorId, ActorName = actorName, Action = "tenant.provisioned", EntityType = nameof(Tenant), EntityId = t.Id, Details = $"{{\"slug\":\"{slug}\",\"admin\":\"{email}\"}}" });
         await db.SaveChangesAsync(ct);
 
         await calendar.SeedKenyaAsync(t.Id, le.Id, today.Year, ct);

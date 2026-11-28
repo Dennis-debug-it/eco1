@@ -241,7 +241,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
             e.Property(x => x.LeaveBalances!).HasColumnType("jsonb").HasConversion(JsonConverter(() => new List<PayslipLeaveBalance>()), JsonComparer<List<PayslipLeaveBalance>>());
         });
         Scoped<PayrollAdjustment>(b, e => e.HasIndex(x => new { x.EmployeeId, x.Status }));
-        TenantEntity<PayrollAuditLog>(b, e => { e.HasIndex(x => new { x.TenantId, x.OccurredAt }); e.HasIndex(x => new { x.EntityType, x.EntityId }); });
+        TenantEntity<PayrollAuditLog>(b, e => { e.HasIndex(x => new { x.TenantId, x.OccurredAt }); e.HasIndex(x => new { x.EntityType, x.EntityId }); e.HasIndex(x => new { x.ActorId, x.OccurredAt }); });
         Scoped<AttendanceRecord>(b, e =>
         {
             e.HasIndex(x => new { x.PayrollRunId, x.EmployeeId }).IsUnique();

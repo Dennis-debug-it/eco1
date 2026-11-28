@@ -52,6 +52,25 @@ public partial class SaasTests
         Assert.Equal(HttpStatusCode.Forbidden, (await finance.GetAsync($"{P}/operators")).StatusCode);
         await finance.PostJson($"{P}/tenants/{tenantId}/extend-trial", new { until = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(30) });
 
+        // The dashboard follows the same split: renewals for finance, system health for operations, activity for both.
+        var financeView = await finance.GetJson($"{P}/overview");
+        Assert.NotNull(financeView["renewalsDue"]);
+        Assert.Null(financeView["health"]);
+        Assert.True(financeView["users"]!["total"]!.GetValue<int>() >= 1);
+        Assert.Contains(financeView["recentActivity"]!.AsArray(), r => r!["action"].Str() == "billing.trial.extended" && r["tenantId"].Id() == tenantId);
+        var opsView = await ops.GetJson($"{P}/overview");
+        Assert.Null(opsView["renewalsDue"]);
+        Assert.Null(opsView["attention"]!["overdueInvoices"]);
+        Assert.Equal("ok", opsView["health"]!["database"].Str());
+        Assert.Contains(opsView["recentSignups"]!.AsArray(), s => s!["id"].Id() == tenantId);
+        Assert.DoesNotContain(opsView["recentActivity"]!.AsArray(), r => r!["action"].Str().StartsWith("auth."));
+
+        // An organisation created in the console is recorded as that operator's action.
+        var made = await ops.PostJson($"{P}/tenants", new { organisationName = "Ops Made Ltd", slug = $"ops-made-{Guid.NewGuid():N}"[..20], kraPin = NextPin(), adminEmail = "boss@ops-made.example", adminName = "Boss Person" });
+        var opsName = (await ops.GetJson($"{P}/me"))["userName"].Str();
+        Assert.Contains((await ops.GetJson($"{P}/overview"))["recentActivity"]!.AsArray(),
+            r => r!["action"].Str() == "tenant.provisioned" && r["tenantId"].Id() == made["tenantId"].Id() && r["actorName"].Str() == opsName);
+
         // No operator role holds a tenant permission, not even in the operator's own organisation.
         var admin = await OperatorAsync();
         foreach (var c in new[] { ops, finance, admin })

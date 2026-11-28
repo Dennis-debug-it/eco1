@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { api, fmt } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
@@ -8,7 +8,8 @@ import { usePlans, useRefreshTenants, type TenantRow } from './shared'
 
 export default function OrganisationsPage() {
   const { can } = useAuth()
-  const [status, setStatus] = useState('')
+  const [params] = useSearchParams()
+  const [status, setStatus] = useState(params.get('status') ?? '')
   const [search, setSearch] = useState('')
   const [create, setCreate] = useState(false)
   const q = useQuery({ queryKey: ['platform-tenants', status, search], queryFn: () => api.get<TenantRow[]>(`/api/platform/tenants?status=${status}&q=${encodeURIComponent(search)}`) })

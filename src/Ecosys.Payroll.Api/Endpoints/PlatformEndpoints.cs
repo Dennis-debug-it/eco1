@@ -59,6 +59,12 @@ public static partial class PlatformEndpoints
             var paying = subs.Where(s => s.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue).ToList();
             var mrr = paying.Sum(s => InvoiceCalculator.Calculate(plans[s.PlanId], headcounts.GetValueOrDefault(s.TenantId), 0m, today, today).Subtotal);
             var open = await db.SubscriptionInvoices.Where(i => i.Status == InvoiceStatus.Open).Select(i => new { i.Total, i.AmountPaid, i.DueOn }).ToListAsync(ct);
+            var attention = new Attention(
+                TrialsEndingThisWeek: subs.Count(s => s.Status == SubscriptionStatus.Trialing && s.TrialEndsOn <= today.AddDays(7)),
+                PastDue: subs.Count(s => s.Status == SubscriptionStatus.PastDue),
+                ReadOnly: subs.Count(s => s.IsReadOnly && !s.InTrialStage),
+                SignInBlocked: await db.Tenants.CountAsync(t => !t.IsActive && t.Slug != PlatformAdminProvisioner.PlatformSlug, ct),
+                OverdueInvoices: money ? open.Count(i => i.DueOn < today) : null);
             return Results.Ok(new
             {
                 saas = options.Enabled,
@@ -73,6 +79,14 @@ public static partial class PlatformEndpoints
                 trialsEndingThisWeek = subs.Count(s => s.Status == SubscriptionStatus.Trialing && s.TrialEndsOn <= today.AddDays(7)),
                 signupsLast30Days = subs.Count(s => s.CreatedAt >= DateTimeOffset.UtcNow.AddDays(-30)),
                 employeesUnderManagement = headcounts.Values.Sum(),
+                users = await UserCountsAsync(db, ct),
+                attention,
+                pendingActions = attention.Total,
+                // Subscriptions whose billing period ends soon (the next invoice). Billing rights only.
+                renewalsDue = money ? await RenewalsDueAsync(db, plans, today, ct) : null,
+                recentSignups = await RecentSignupsAsync(db, ct),
+                recentActivity = await OperatorActivityAsync(db, ctx, 15, ct),
+                health = ctx.Has(PlatformPermissions.MonitorRead) ? await HealthSummaryAsync(db, ct) : null,
             });
         }).Need(PlatformPermissions.TenantsRead);
 
@@ -248,6 +262,64 @@ public static partial class PlatformEndpoints
     });
 
     public sealed record AccessBody(bool Enabled, string? Reason);
+
+    /// <summary>Things an operator should look at. <see cref="OverdueInvoices"/> is null without billing rights.</summary>
+    public sealed record Attention(int TrialsEndingThisWeek, int PastDue, int ReadOnly, int SignInBlocked, int? OverdueInvoices)
+    {
+        public int Total => TrialsEndingThisWeek + PastDue + SignInBlocked + (OverdueInvoices ?? 0);
+    }
+
+    /// <summary>People who can sign in to customer organisations (operators excluded).</summary>
+    private static async Task<object> UserCountsAsync(PayrollDbContext db, CancellationToken ct)
+    {
+        var since = DateTimeOffset.UtcNow.AddDays(-30);
+        var users = db.Users.Where(u => u.IsActive && !db.Tenants.Any(t => t.Id == u.TenantId && t.Slug == PlatformAdminProvisioner.PlatformSlug));
+        return new { total = await users.CountAsync(ct), activeLast30Days = await users.CountAsync(u => u.LastLoginAt >= since, ct) };
+    }
+
+    private static async Task<object> RenewalsDueAsync(PayrollDbContext db, Dictionary<Guid, Plan> plans, DateOnly today, CancellationToken ct)
+    {
+        var until = today.AddDays(14);
+        var due = await db.Subscriptions.Where(s => (s.Status == SubscriptionStatus.Active || s.Status == SubscriptionStatus.PastDue) && s.CurrentPeriodEnd >= today && s.CurrentPeriodEnd <= until)
+            .Join(db.Tenants, s => s.TenantId, t => t.Id, (s, t) => new { s.TenantId, t.Name, s.PlanId, s.CurrentPeriodEnd, s.CancelAtPeriodEnd, s.Status })
+            .OrderBy(x => x.CurrentPeriodEnd).Take(20).ToListAsync(ct);
+        return due.Select(x => new { x.TenantId, x.Name, plan = plans[x.PlanId].Name, periodEnd = x.CurrentPeriodEnd, x.CancelAtPeriodEnd, status = x.Status.ToString() });
+    }
+
+    private static async Task<object> RecentSignupsAsync(PayrollDbContext db, CancellationToken ct)
+    {
+        var rows = await db.Tenants.Where(t => t.Slug != PlatformAdminProvisioner.PlatformSlug).OrderByDescending(t => t.CreatedAt).Take(5)
+            .Select(t => new { t.Id, t.Name, t.Slug, t.CreatedAt, status = db.Subscriptions.Where(s => s.TenantId == t.Id).Select(s => (SubscriptionStatus?)s.Status).FirstOrDefault() })
+            .ToListAsync(ct);
+        return rows.Select(r => new { r.Id, r.Name, r.Slug, r.CreatedAt, status = r.status?.ToString() ?? "Managed" });
+    }
+
+    /// <summary>
+    /// What operators did lately, wherever it was recorded. Action names only: details can hold amounts or reasons.
+    /// Sign-ins and other security events are left out; they belong in the security view.
+    /// </summary>
+    internal static async Task<object> OperatorActivityAsync(PayrollDbContext db, ITenantContext ctx, int take, CancellationToken ct)
+    {
+        var operators = db.Users.Where(u => u.TenantId == ctx.TenantId).Select(u => (Guid?)u.Id);
+        var rows = await db.PayrollAuditLogs.Where(a => operators.Contains(a.ActorId) && !a.Action.StartsWith("auth.")).OrderByDescending(a => a.OccurredAt).Take(take)
+            .Select(a => new { a.Action, a.ActorName, a.OccurredAt, a.TenantId, a.EntityType, a.EntityId }).ToListAsync(ct);
+        var ids = rows.Select(r => r.TenantId).Distinct().ToList();
+        var names = await db.Tenants.Where(t => ids.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Slug == PlatformAdminProvisioner.PlatformSlug ? null : t.Name, ct);
+        return rows.Select(r => new { r.Action, r.ActorName, r.OccurredAt, tenantId = names.GetValueOrDefault(r.TenantId) is null ? (Guid?)null : r.TenantId, tenant = names.GetValueOrDefault(r.TenantId) });
+    }
+
+    /// <summary>A quick health reading for the dashboard. The monitoring page has the detail.</summary>
+    private static async Task<object> HealthSummaryAsync(PayrollDbContext db, CancellationToken ct)
+    {
+        var dayAgo = DateTimeOffset.UtcNow.AddDays(-1);
+        return new
+        {
+            database = "ok",
+            notificationsPending = await db.NotificationMessages.CountAsync(m => m.Status == Domain.Payroll.NotificationStatus.Pending, ct),
+            notificationsFailed24h = await db.NotificationMessages.CountAsync(m => m.Status == Domain.Payroll.NotificationStatus.Failed && m.CreatedAt > dayAgo, ct),
+            webhooksFailed24h = await db.WebhookDeliveries.CountAsync(w => w.Status == Domain.Integration.WebhookDeliveryStatus.Failed && w.CreatedAt > dayAgo, ct),
+        };
+    }
 
     private static IResult Done(EntitlementCache cache, Guid tenantId, Subscription sub)
     {
