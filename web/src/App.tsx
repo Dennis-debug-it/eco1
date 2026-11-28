@@ -2,7 +2,7 @@ import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from './lib/api'
 import { P, useAuth } from './lib/auth'
-import { Loading } from './components/ui'
+import { FilePreviewHost, Loading } from './components/ui'
 import LoginPage from './pages/Login'
 import MfaEnrol from './components/MfaEnrol'
 import ChangePassword from './components/ChangePassword'
@@ -171,6 +171,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      <FilePreviewHost />
     </div>
   )
 }

@@ -208,3 +208,8 @@ a.org-name:hover { color: var(--primary); }
 .menu-btn:hover { background: var(--surface-2); }
 @media (prefers-reduced-motion: reduce) { .shell.menu-hidden .sidebar { transition: none; } }
 @media print { .topbar, .menu-edge, .menu-backdrop { display: none !important; } }
+
+/* ---- In-app document viewer ---- */
+.doc-preview { display: block; width: 100%; height: min(75vh, 900px); border: 1px solid var(--border, #ddd); border-radius: 6px; background: var(--surface-2); }
+.doc-preview.image { height: auto; max-height: 75vh; overflow: auto; text-align: center; padding: 8px; }
+.doc-preview.image img { max-width: 100%; height: auto; }

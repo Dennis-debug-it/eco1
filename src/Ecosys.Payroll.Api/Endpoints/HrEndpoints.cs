@@ -18,6 +18,24 @@ public sealed record PostingBody(bool Published, string? Description, DateOnly? 
 public sealed record InterviewBody(DateTimeOffset ScheduledAt, List<string> Panel, int? Score, string? Recommendation, string? Notes);
 public sealed record OfferBody(decimal Basic, DateOnly StartDate, string? JobTitle, string Status);
 public sealed record DocumentMeta(Guid EmployeeId, DocumentCategory Category, string Title, DateOnly? IssuedOn, DateOnly? ExpiresOn, bool VisibleToEmployee);
+public sealed record DocumentVisibility(bool VisibleToEmployee);
+
+/// <summary>
+/// Disciplinary documents (warning and caution letters, show-cause letters, hearing minutes) are shared with the employee they
+/// concern, and otherwise kept to the people handling cases. Staff need both <c>hr.documents</c> and <c>hr.cases</c>; line
+/// managers never see them; someone in HR cannot see or change unshared disciplinary material about themselves.
+/// </summary>
+public static class DisciplinaryAccess
+{
+    public static bool CanOpen(ITenantContext ctx, HrAccess access, EmployeeDocument d) =>
+        access.IsSelf(d.EmployeeId) ? d.VisibleToEmployee : ctx.Has(Permissions.HrDocuments) && ctx.Has(Permissions.HrCases);
+
+    public static void RequireManage(ITenantContext ctx, HrAccess access, Guid employeeId)
+    {
+        if (access.IsSelf(employeeId)) throw new ForbiddenException("Another HR officer must handle disciplinary records about you.");
+        ctx.Require(Permissions.HrCases);
+    }
+}
 public sealed record AssetIssue(Guid EmployeeId, DateOnly IssuedOn, string? Condition, bool ChargeableIfNotReturned = true);
 public sealed record AssetReturn(string? Condition, AssetStatus? NewStatus);
 public sealed record ExpenseDraft(string Title, List<ExpenseLine> Lines, ReimbursementRoute Route = ReimbursementRoute.Payroll);
@@ -51,7 +69,8 @@ public static class HrEndpoints
     private static void MapFiles(RouteGroupBuilder api)
     {
         // Access follows the owning record: the employee themself, their line manager, or HR/finance with the relevant permission.
-        api.MapGet("/files/{id:guid}", async (Guid id, ITenantContext ctx, HrAccess access, FileStore files, AuditService audit, PayrollDbContext db, CancellationToken ct) =>
+        // ?view=true is the in-app preview; the content is the same, only the audit action differs.
+        api.MapGet("/files/{id:guid}", async (Guid id, bool? view, ITenantContext ctx, HrAccess access, FileStore files, AuditService audit, PayrollDbContext db, CancellationToken ct) =>
         {
             var f = await files.FindAsync(id, ct) ?? throw new NotFoundException("File", id);
             var permission = f.OwnerType switch
@@ -75,8 +94,12 @@ public static class HrEndpoints
             if (allowed && f.OwnerType == nameof(EmployeeDocument) && !access.IsSelf(f.EmployeeId ?? Guid.Empty) && !ctx.Has(Permissions.SalaryRead)
                 && await db.EmployeeDocuments.AnyAsync(d => d.StoredFileId == f.Id && d.Category == DocumentCategory.Contract, ct))
                 allowed = false;
+            // Disciplinary records are need-to-know (see DisciplinaryAccess).
+            if (allowed && f.OwnerType == nameof(EmployeeDocument)
+                && await db.EmployeeDocuments.FirstOrDefaultAsync(d => d.StoredFileId == f.Id && d.Category == DocumentCategory.Disciplinary, ct) is { } disciplinary)
+                allowed = DisciplinaryAccess.CanOpen(ctx, access, disciplinary);
             if (!allowed) throw new ForbiddenException("You do not have access to this file.");
-            audit.Record("file.downloaded", "StoredFile", f.Id, new { f.OwnerType, f.FileName });
+            audit.Record(view == true ? "file.viewed" : "file.downloaded", "StoredFile", f.Id, new { f.OwnerType, f.FileName });
             await db.SaveChangesAsync(ct);
             return Results.File(f.Content, f.ContentType, f.FileName);
         }).RequireAuthorization();
@@ -262,17 +285,26 @@ public static class HrEndpoints
         g.MapGet("", async (Guid? employeeId, int? expiringWithinDays, ITenantContext ctx, HrAccess access, PayrollDbContext db, CancellationToken ct) =>
         {
             var q = db.EmployeeDocuments.AsQueryable();
-            if (employeeId is { } e)
+            if (employeeId is { } e && access.IsSelf(e))
             {
-                if (access.IsSelf(e) && !ctx.Has(Permissions.HrDocuments)) q = q.Where(d => d.EmployeeId == e && d.VisibleToEmployee);
-                else { ctx.Require(Permissions.HrDocuments); q = q.Where(d => d.EmployeeId == e); }
+                // Your own file: what was shared with you, plus (for HR staff) your non-disciplinary documents. Hidden disciplinary
+                // material about yourself stays hidden even if you work in HR.
+                var hr = ctx.Has(Permissions.HrDocuments);
+                q = q.Where(d => d.EmployeeId == e && (d.VisibleToEmployee || hr && d.Category != DocumentCategory.Disciplinary));
             }
-            else ctx.Require(Permissions.HrDocuments);
+            else
+            {
+                ctx.Require(Permissions.HrDocuments);
+                if (employeeId is { } other) q = q.Where(d => d.EmployeeId == other);
+                var cases = ctx.Has(Permissions.HrCases);
+                var me = ctx.EmployeeId;
+                q = q.Where(d => d.Category != DocumentCategory.Disciplinary || cases && (d.EmployeeId != me || d.VisibleToEmployee));
+            }
             if (expiringWithinDays is { } days) { var limit = BusinessClock.Today().AddDays(days); q = q.Where(d => d.ExpiresOn != null && d.ExpiresOn <= limit); }
             return Results.Ok(await q.Join(db.Employees, d => d.EmployeeId, x => x.Id, (d, x) => new { d.Id, d.EmployeeId, employee = x.FirstName + " " + x.LastName, x.EmployeeNumber, d.Category, d.Title, d.StoredFileId, d.IssuedOn, d.ExpiresOn, d.Version, d.VisibleToEmployee, d.CreatedAt })
                 .OrderBy(d => d.ExpiresOn ?? DateOnly.MaxValue).ToListAsync(ct));
         });
-        g.MapPost("", async (HttpRequest http, ITenantContext ctx, PayrollDbContext db, FileStore files, AuditService audit, CancellationToken ct) =>
+        g.MapPost("", async (HttpRequest http, ITenantContext ctx, HrAccess access, PayrollDbContext db, FileStore files, NotificationService notify, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.HrDocuments);
             var form = await http.ReadFormAsync(ct);
@@ -280,23 +312,52 @@ public static class HrEndpoints
                        ?? throw new DomainException("Missing document details.", "VALIDATION");
             var file = form.Files.GetFile("file") ?? throw new DomainException("Choose a file.", "VALIDATION");
             var emp = await db.Employees.FirstOrDefaultAsync(e => e.Id == meta.EmployeeId, ct) ?? throw new NotFoundException("Employee", meta.EmployeeId);
+            if (string.IsNullOrWhiteSpace(meta.Title)) throw new DomainException("Enter a title.", "VALIDATION");
+            if (meta.Category == DocumentCategory.Disciplinary) DisciplinaryAccess.RequireManage(ctx, access, emp.Id);
             var version = await db.EmployeeDocuments.Where(d => d.EmployeeId == emp.Id && d.Category == meta.Category && d.Title == meta.Title).MaxAsync(d => (int?)d.Version, ct) ?? 0;
-            var doc = new EmployeeDocument { LegalEntityId = emp.LegalEntityId, EmployeeId = emp.Id, Category = meta.Category, Title = meta.Title, IssuedOn = meta.IssuedOn, ExpiresOn = meta.ExpiresOn, VisibleToEmployee = meta.Category != DocumentCategory.Disciplinary && meta.VisibleToEmployee, Version = version + 1 };
+            var doc = new EmployeeDocument { LegalEntityId = emp.LegalEntityId, EmployeeId = emp.Id, Category = meta.Category, Title = meta.Title.Trim(), IssuedOn = meta.IssuedOn, ExpiresOn = meta.ExpiresOn, VisibleToEmployee = meta.VisibleToEmployee, Version = version + 1 };
             doc.StoredFileId = (await files.SaveAsync(file.FileName, await ReadAsync(file, ct), nameof(EmployeeDocument), doc.Id, emp.Id, ct)).Id;
             db.EmployeeDocuments.Add(doc);
-            audit.Record("document.uploaded", nameof(EmployeeDocument), doc.Id, new { emp.EmployeeNumber, doc.Category, doc.Version }, emp.LegalEntityId);
+            audit.Record("document.uploaded", nameof(EmployeeDocument), doc.Id, new { emp.EmployeeNumber, doc.Category, doc.Version, doc.VisibleToEmployee }, emp.LegalEntityId);
+            if (doc.VisibleToEmployee) NotifyShared(notify, emp, doc);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/payroll/documents/{doc.Id}", doc);
         }).DisableAntiforgery();
-        g.MapDelete("/{id:guid}", async (Guid id, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        // Share a document with the employee in self-service, or withdraw it.
+        g.MapPut("/{id:guid}/visibility", async (Guid id, DocumentVisibility body, ITenantContext ctx, HrAccess access, PayrollDbContext db, NotificationService notify, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.HrDocuments);
             var d = await db.EmployeeDocuments.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(EmployeeDocument), id);
+            if (d.Category == DocumentCategory.Disciplinary) DisciplinaryAccess.RequireManage(ctx, access, d.EmployeeId);
+            if (d.VisibleToEmployee == body.VisibleToEmployee) return Results.Ok(d);
+            d.VisibleToEmployee = body.VisibleToEmployee;
+            audit.Record(d.VisibleToEmployee ? "document.shared" : "document.unshared", nameof(EmployeeDocument), d.Id, new { d.Category, d.Version }, d.LegalEntityId);
+            if (d.VisibleToEmployee && await db.Employees.FirstOrDefaultAsync(e => e.Id == d.EmployeeId, ct) is { } emp) NotifyShared(notify, emp, d);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(d);
+        });
+        g.MapDelete("/{id:guid}", async (Guid id, ITenantContext ctx, HrAccess access, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        {
+            ctx.Require(Permissions.HrDocuments);
+            var d = await db.EmployeeDocuments.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(EmployeeDocument), id);
+            if (d.Category == DocumentCategory.Disciplinary) DisciplinaryAccess.RequireManage(ctx, access, d.EmployeeId);
             db.EmployeeDocuments.Remove(d); // soft delete keeps history
             audit.Record("document.removed", nameof(EmployeeDocument), id, new { d.Title }, d.LegalEntityId);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+    }
+
+    /// <summary>
+    /// Tells the employee a document is waiting in self-service. The email names neither the document nor its category:
+    /// mailboxes are shared and forwarded, and the subject of a disciplinary letter is personal data (DPA 2019 s.25).
+    /// </summary>
+    private static void NotifyShared(NotificationService notify, Employee emp, EmployeeDocument doc)
+    {
+        if (string.IsNullOrWhiteSpace(emp.Email)) return;
+        notify.Enqueue(NotificationChannel.Email, emp.Email, emp.FirstName, "document.shared", "A document was added to your employee file",
+            $"Hello {emp.FirstName}, a document has been added to your employee file. Sign in to Ecosys and open My documents to read it.",
+            nameof(EmployeeDocument), doc.Id);
     }
 
     // =====================================================================================

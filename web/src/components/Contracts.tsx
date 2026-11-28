@@ -31,7 +31,7 @@ export function ContractsTab({ employeeId, employmentType, hireDate, contractEnd
   const issue = useMutation({ mutationFn: (id: string) => api.post(`/api/payroll/contracts/${id}/issue`), onSuccess: refresh })
   const docs = q.data ?? []
   const draft = docs.find(d => d.status === 'Draft')
-  const pdf = (d: Doc) => api.download(`/api/payroll/contracts/${d.id}/pdf`)
+  const pdf = (d: Doc) => api.preview(`/api/payroll/contracts/${d.id}/pdf`)
   const lastFixed = docs.find(d => d.status === 'Signed' && d.kind === 'FixedTermContract' && d.endDate)
 
   return (
@@ -52,7 +52,7 @@ export function ContractsTab({ employeeId, employmentType, hireDate, contractEnd
             <td style={{ whiteSpace: 'nowrap' }}>
               {d.status !== 'Cancelled' && <button className="btn sm" onClick={() => pdf(d)}>{d.status === 'Draft' ? 'Preview PDF' : 'Print'}</button>}{' '}
               {d.status === 'Issued' && <button className="btn sm primary" onClick={() => setUpload(d)}>Upload signed copy</button>}{' '}
-              {d.status === 'Signed' && d.signedFileId && <button className="btn sm" onClick={() => api.download(`/api/payroll/files/${d.signedFileId}`)}>Signed copy</button>}{' '}
+              {d.status === 'Signed' && d.signedFileId && <button className="btn sm" onClick={() => api.preview(`/api/payroll/files/${d.signedFileId}?view=true`, `/api/payroll/files/${d.signedFileId}`)}>Signed copy</button>}{' '}
               {(d.status === 'Draft' || d.status === 'Issued') && <button className="btn sm" onClick={() => setCancel(d)}>Cancel</button>}
             </td>
           </tr>)}</tbody>

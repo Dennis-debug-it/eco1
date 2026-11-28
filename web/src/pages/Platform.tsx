@@ -150,7 +150,7 @@ function TenantDialog({ id, onClose }: { id: string; onClose: () => void }) {
       <h3>Invoices</h3>
       {d.invoices.length === 0 ? <Empty>No invoices.</Empty> : <div className="table-wrap"><table><thead><tr><th>Number</th><th>Period</th><th>Due</th><th className="num">Total</th><th className="num">Paid</th><th>Status</th><th /></tr></thead>
         <tbody>{d.invoices.map(i => <tr key={i.id}><td className="mono">{i.number}</td><td>{fmt.date(i.periodStart)} – {fmt.date(i.periodEnd)}</td><td>{fmt.date(i.dueOn)}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{fmt.money(i.amountPaid, i.currency)}</td><td><Badge status={i.status} /></td>
-          <td><button className="btn sm" onClick={() => api.download(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button></td></tr>)}</tbody></table></div>}
+          <td><button className="btn sm" onClick={() => api.preview(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button></td></tr>)}</tbody></table></div>}
 
       <h3>Account history</h3>
       {d.history.length === 0 ? <Empty>Nothing yet.</Empty> : <div className="table-wrap"><table><tbody>{d.history.map((h, i) => <tr key={i}><td>{fmt.dateTime(h.occurredAt)}</td><td className="mono small">{h.action}</td><td>{h.actorName}</td><td className="small muted" style={{ whiteSpace: 'normal' }}>{h.details}</td></tr>)}</tbody></table></div>}
@@ -220,7 +220,7 @@ function Invoices() {
           <td style={{ whiteSpace: 'nowrap' }}>
             {i.status === 'Open' && <button className="btn sm primary" onClick={() => setPay(i)}>Record payment</button>}{' '}
             {i.status === 'Open' && i.amountPaid === 0 && <button className="btn sm" onClick={() => setVoiding(i)}>Void</button>}{' '}
-            <button className="btn sm" onClick={() => api.download(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button>
+            <button className="btn sm" onClick={() => api.preview(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button>
           </td>
         </tr>)}</tbody>
       </table></div>}

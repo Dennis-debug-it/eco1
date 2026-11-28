@@ -62,7 +62,7 @@ export function OfferLetterPanel({ applicationId, offerReady, candidate }: { app
   if (q.isLoading) return <Loading />
   const letters = q.data ?? []
   const latest = letters[0]
-  const pdf = (l: Letter) => api.download(`/api/payroll/recruitment/offer-letters/${l.id}/pdf`)
+  const pdf = (l: Letter) => api.preview(`/api/payroll/recruitment/offer-letters/${l.id}/pdf`)
   const canDraftNew = !latest || ['Declined', 'Withdrawn', 'Expired'].includes(latest.status)
 
   return (

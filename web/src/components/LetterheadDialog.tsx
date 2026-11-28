@@ -107,7 +107,7 @@ export default function LetterheadDialog({ entity, onClose }: { entity: LegalEnt
       <p className="small muted">Address, phone and email come from the company's details. Light brand colours are used for the rules only, so text stays readable.</p>
 
       <div className="actions" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn" disabled={dirty} title={dirty ? 'Save first' : ''} onClick={() => api.download(`${base}/preview`)}>Preview as PDF</button>
+        <button className="btn" disabled={dirty} title={dirty ? 'Save first' : ''} onClick={() => api.preview(`${base}/preview`)}>Preview as PDF</button>
         <button className="btn" onClick={onClose}>Close</button>
         <button className="btn primary" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
       </div>

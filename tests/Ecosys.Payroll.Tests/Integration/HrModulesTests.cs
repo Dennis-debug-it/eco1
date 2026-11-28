@@ -298,28 +298,68 @@ public class HrModulesTests(PayrollApiFixture app)
         Assert.Equal("Filled", (await admin.GetJson($"{B}/recruitment/requisitions")).AsArray().First(r => r!["requisition"]!["id"].Id() == req["id"].Id())!["requisition"]!["status"].Str());
     }
 
+    private async Task<JsonNode> UploadDocumentAsync(HttpClient by, Guid employeeId, string category, string title, bool visible, HttpStatusCode expected = HttpStatusCode.Created)
+    {
+        var form = Pdf();
+        form.Add(new StringContent($$"""{"employeeId":"{{employeeId}}","category":"{{category}}","title":"{{title}}","visibleToEmployee":{{visible.ToString().ToLowerInvariant()}}}"""), "meta");
+        return await (await by.PostAsync($"{B}/documents", form)).Json(expected);
+    }
+
     [Fact]
     public async Task Employee_sees_visible_documents_only()
     {
         var hr = await app.LoginAsync("hr@demo.ecosys");
         var brian = await app.LoginAsync("brian.mwangi@demo.ecosys");
         var brianId = await EmployeeIdAsync("SL006");
-        async Task<Guid> Upload(string category, bool visible)
-        {
-            var form = Pdf();
-            form.Add(new StringContent($$"""{"employeeId":"{{brianId}}","category":"{{category}}","title":"{{category}} letter","visibleToEmployee":{{visible.ToString().ToLowerInvariant()}}}"""), "meta");
-            var res = await hr.PostAsync($"{B}/documents", form);
-            return (await res.Json(HttpStatusCode.Created))["storedFileId"].Id();
-        }
-        var contract = await Upload("Contract", true);
-        var warning = await Upload("Disciplinary", true); // disciplinary documents are never employee-visible
+        var contract = (await UploadDocumentAsync(hr, brianId, "Contract", "Contract letter", true))["storedFileId"].Id();
+        var notes = (await UploadDocumentAsync(hr, brianId, "Other", "Internal notes", false))["storedFileId"].Id();
         Assert.Equal(HttpStatusCode.OK, (await brian.GetAsync($"{B}/files/{contract}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await brian.GetAsync($"{B}/files/{warning}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await brian.GetAsync($"{B}/files/{notes}")).StatusCode);
         // (Other tests file documents for Brian too, so check by title rather than counting.)
         var mine = (await brian.GetJson($"{B}/documents?employeeId={brianId}")).AsArray().Select(d => d!["title"].Str()).ToList();
         Assert.Contains("Contract letter", mine);
-        Assert.DoesNotContain("Disciplinary letter", mine);
+        Assert.DoesNotContain("Internal notes", mine);
         Assert.Equal(HttpStatusCode.Forbidden, (await brian.GetAsync($"{B}/documents?employeeId={await EmployeeIdAsync("SL001")}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Disciplinary_letters_reach_the_employee_and_no_one_else()
+    {
+        var hr = await app.LoginAsync("hr@demo.ecosys");                // Amina, SL003
+        var grace = await app.LoginAsync("payroll@demo.ecosys");        // SL005
+        var manager = await app.LoginAsync("approver@demo.ecosys");     // SL002, Grace's line manager
+        var admin = await app.LoginAsync("admin@demo.ecosys");
+        var graceId = await EmployeeIdAsync("SL005");
+
+        // A warning letter shared with the employee: she can open it, and is emailed without the letter being named.
+        var warning = await UploadDocumentAsync(hr, graceId, "Disciplinary", "Written warning", true);
+        Assert.True(warning["visibleToEmployee"]!.GetValue<bool>());
+        var mine = (await grace.GetJson($"{B}/documents?employeeId={graceId}")).AsArray().Select(d => d!["title"].Str()).ToList();
+        Assert.Contains("Written warning", mine);
+        Assert.Equal(HttpStatusCode.OK, (await grace.GetAsync($"{B}/files/{warning["storedFileId"].Id()}?view=true")).StatusCode);
+        var email = await app.WithDbAsync(null, db => db.NotificationMessages.Where(m => m.Template == "document.shared" && m.EntityId == warning["id"].Id()).SingleAsync());
+        Assert.DoesNotContain("Written warning", email.Subject + email.Body);
+        Assert.Contains(await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.Action == "file.viewed").Select(a => a.EntityId).ToListAsync()), id => id == warning["storedFileId"].Id());
+
+        // Her line manager never sees disciplinary material, shared or not.
+        Assert.Equal(HttpStatusCode.Forbidden, (await manager.GetAsync($"{B}/files/{warning["storedFileId"].Id()}")).StatusCode);
+
+        // Investigation notes stay internal until HR shares them; withdrawing hides them again.
+        var notes = await UploadDocumentAsync(hr, graceId, "Disciplinary", "Investigation notes", false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await grace.GetAsync($"{B}/files/{notes["storedFileId"].Id()}")).StatusCode);
+        await hr.PutJson($"{B}/documents/{notes["id"].Id()}/visibility", new { visibleToEmployee = true });
+        Assert.Equal(HttpStatusCode.OK, (await grace.GetAsync($"{B}/files/{notes["storedFileId"].Id()}")).StatusCode);
+        await hr.PutJson($"{B}/documents/{notes["id"].Id()}/visibility", new { visibleToEmployee = false });
+        Assert.Equal(HttpStatusCode.Forbidden, (await grace.GetAsync($"{B}/files/{notes["storedFileId"].Id()}")).StatusCode);
+
+        // An HR officer can't file, see or remove unshared disciplinary material about themselves.
+        var aminaId = await EmployeeIdAsync("SL003");
+        await UploadDocumentAsync(hr, aminaId, "Disciplinary", "Self-filed", true, HttpStatusCode.Forbidden);
+        var aboutAmina = await UploadDocumentAsync(admin, aminaId, "Disciplinary", "Case notes about Amina", false);
+        Assert.Equal(HttpStatusCode.Forbidden, (await hr.GetAsync($"{B}/files/{aboutAmina["storedFileId"].Id()}")).StatusCode);
+        Assert.DoesNotContain((await hr.GetJson($"{B}/documents")).AsArray(), d => d!["id"].Id() == aboutAmina["id"].Id());
+        Assert.DoesNotContain((await hr.GetJson($"{B}/documents?employeeId={aminaId}")).AsArray(), d => d!["id"].Id() == aboutAmina["id"].Id());
+        Assert.Equal(HttpStatusCode.Forbidden, (await hr.DeleteAsync($"{B}/documents/{aboutAmina["id"].Id()}")).StatusCode);
     }
 
     [Fact]

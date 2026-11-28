@@ -43,17 +43,33 @@ export const api = {
     if (!res.ok) { let problem: Problem = { status: res.status }; try { problem = await res.json() } catch { /* empty */ } throw new ApiError(res.status, problem) }
     return res.json() as Promise<T>
   },
-  download: async (url: string, body?: unknown) => {
+  /** Fetches a file with the caller's token. */
+  fetchFile: async (url: string, body?: unknown): Promise<{ blob: Blob; name: string }> => {
     const res = await request<Response>(body === undefined ? 'GET' : 'POST', url, body, true)
     const blob = await res.blob()
     const cd = res.headers.get('Content-Disposition') || ''
     const m = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(cd)
-    const name = m ? decodeURIComponent(m[1]) : 'download'
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob); a.download = name; a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+    return { blob, name: m ? decodeURIComponent(m[1]) : 'download' }
+  },
+  /** Saves a file to the device. */
+  download: async (url: string, body?: unknown) => {
+    const { blob, name } = await api.fetchFile(url, body)
+    saveBlob(blob, name)
     return name
   },
+  /**
+   * Opens a document in the in-app viewer (PDFs and images), with a Download button; other types offer a download.
+   * `downloadUrl` is fetched for the Download button when it differs (e.g. to audit a download separately from a view).
+   */
+  preview: (url: string, downloadUrl?: string) => { window.dispatchEvent(new CustomEvent<PreviewRequest>('ecosys:preview', { detail: { url, downloadUrl } })) },
+}
+
+export type PreviewRequest = { url: string; downloadUrl?: string }
+
+export function saveBlob(blob: Blob, name: string) {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob); a.download = name; a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
 }
 
 /** Kenya: East Africa Time (UTC+3, no daylight saving). Dates are business dates in this zone, not the browser's UTC date. */

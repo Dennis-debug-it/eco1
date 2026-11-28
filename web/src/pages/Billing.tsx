@@ -104,7 +104,7 @@ export default function BillingPage() {
               <td className="mono">{i.number}</td><td>{fmt.date(i.periodStart)} – {fmt.date(i.periodEnd)}</td><td>{fmt.date(i.issuedOn)}</td><td>{fmt.date(i.dueOn)}</td>
               <td className="num">{i.billableEmployees}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{i.balance ? fmt.money(i.balance, i.currency) : '—'}</td>
               <td>{i.overdue ? <Badge status="Error">Overdue</Badge> : <Badge status={i.status} />}</td>
-              <td><button className="btn sm" onClick={() => api.download(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button></td>
+              <td><button className="btn sm" onClick={() => api.preview(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button></td>
             </tr>)}</tbody>
           </table></div>
         )}
