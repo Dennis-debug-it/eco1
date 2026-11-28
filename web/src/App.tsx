@@ -78,7 +78,7 @@ export default function App() {
   const employeeOnly = user.roles.length === 1 && user.roles[0] === 'Employee'
   const platform = user.roles.includes('PlatformAdministrator')
   // The operator's own organisation holds no payroll: show only the console and personal settings.
-  const operatorOnly = platform && user.roles.length === 1
+  const operatorOnly = platform
   const b = billing.data
   const hrSuite = !b || b.managed || b.features.includes(Feature.HrSuite)
   const manager = (hrMe.data?.directReports ?? 0) > 0

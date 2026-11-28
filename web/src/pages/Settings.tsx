@@ -12,13 +12,14 @@ type Notification = { id: string; channel: string; recipient: string; recipientN
 const human = (r: string) => r.replace(/([A-Z])/g, ' $1').trim()
 
 export default function SettingsPage() {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const admin = can(P.OrganisationManage)
+  const operator = !!user?.roles.includes('PlatformAdministrator') // operators don't see customers' notification outbox
   const [tab, setTab] = useState<'security' | 'users' | 'notifications'>(admin ? 'users' : 'security')
   return (
     <>
       <PageHead title="Settings & security" sub={admin ? 'Users, roles, two-step verification and outgoing notifications' : 'Your sign-in security'} />
-      <Tabs value={tab} onChange={setTab} tabs={[...(admin ? [{ id: 'users' as const, label: 'Users & roles' }, { id: 'notifications' as const, label: 'Notifications' }] : []), { id: 'security' as const, label: 'My security' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[...(admin ? [{ id: 'users' as const, label: 'Users & roles' }] : []), ...(admin && !operator ? [{ id: 'notifications' as const, label: 'Notifications' }] : []), { id: 'security' as const, label: 'My security' }]} />
       {tab === 'users' && admin && <Users />}
       {tab === 'notifications' && admin && <Notifications />}
       {tab === 'security' && <MySecurity />}

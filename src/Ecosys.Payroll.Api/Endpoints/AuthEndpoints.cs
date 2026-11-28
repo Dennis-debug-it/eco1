@@ -219,6 +219,7 @@ public static class AuthEndpoints
             var bad = req.Roles.Except(Roles.All).ToList();
             if (bad.Count > 0) return Results.Problem($"Unknown roles: {string.Join(", ", bad)}", statusCode: 400);
             if (req.Roles.Contains(Roles.PlatformAdministrator) && !ctx.IsPlatformAdministrator) return Results.Problem("Cannot grant platform administrator.", statusCode: 403);
+            if (req.Roles.Contains(Roles.PlatformAdministrator) && !await InOperatorOrganisationAsync(db, ctx, ct)) return Results.Problem(OperatorsOnlyThere, statusCode: 400);
             RequireCanManage(ctx, req.Roles);
             if (PasswordPolicy.Validate(req.Password, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
@@ -238,6 +239,7 @@ public static class AuthEndpoints
             if (bad.Count > 0) return Results.Problem($"Unknown roles: {string.Join(", ", bad)}", statusCode: 400);
             var platformChange = req.Roles.Contains(Roles.PlatformAdministrator) != u.Roles.Contains(Roles.PlatformAdministrator);
             if (platformChange && !ctx.IsPlatformAdministrator) return Results.Problem("Only a platform administrator can change platform administration.", statusCode: 403);
+            if (platformChange && req.Roles.Contains(Roles.PlatformAdministrator) && !await InOperatorOrganisationAsync(db, ctx, ct)) return Results.Problem(OperatorsOnlyThere, statusCode: 400);
             RequireCanManage(ctx, u.Roles.Union(req.Roles));
             if (id == ctx.UserId && (!req.IsActive || !u.Roles.Order().SequenceEqual(req.Roles.Order())))
                 return Results.Problem("You can't deactivate yourself or change your own roles. Ask another administrator.", statusCode: 400);
@@ -331,6 +333,11 @@ public static class AuthEndpoints
         var pick = () => words[System.Security.Cryptography.RandomNumberGenerator.GetInt32(words.Length)];
         return $"{pick()}-{pick()}-{pick()}-{pick()}-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000)}";
     }
+
+    private const string OperatorsOnlyThere = "Platform administrators exist only in the operators' own organisation, never in a customer's.";
+
+    private static async Task<bool> InOperatorOrganisationAsync(PayrollDbContext db, ITenantContext ctx, CancellationToken ct) =>
+        await db.Tenants.AnyAsync(t => t.Id == ctx.TenantId && t.Slug == Ecosys.Payroll.Infrastructure.Seed.PlatformAdminProvisioner.PlatformSlug, ct);
 
     /// <summary>An account with no access beyond self-service.</summary>
     private static bool EmployeeOnly(IEnumerable<string> roles) => roles.All(r => r == Roles.Employee);

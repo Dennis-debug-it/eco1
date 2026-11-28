@@ -79,7 +79,11 @@ public static class Permissions
         {
             switch (r)
             {
+                // Operators run the platform (customers, plans, invoices) from the operator console. They hold no payroll,
+                // salary or HR permissions, and their tokens are refused on tenant endpoints (see TenantContextMiddleware).
                 case Roles.PlatformAdministrator:
+                    set.UnionWith([OrganisationManage, UsersManage, AuditRead]);
+                    break;
                 case Roles.TenantAdministrator:
                     set.UnionWith([OrganisationManage, EmployeesRead, EmployeesWrite, SalaryRead, SalaryWrite, CompensationManage,
                         StatutoryManage, StatutoryApprove, PayrollPrepare, PayrollReview, PayrollApprove, PayrollFinalise, PayrollReverse,

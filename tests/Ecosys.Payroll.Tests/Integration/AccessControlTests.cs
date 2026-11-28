@@ -59,6 +59,28 @@ public class AccessControlTests(PayrollApiFixture app)
     }
 
     [Fact]
+    public async Task Operators_never_reach_tenant_payroll_data()
+    {
+        // A platform administrator account inside a customer's organisation (possible before this control existed).
+        const string email = "legacy.operator@demo.ecosys";
+        await app.WithDbAsync(await app.WithDbAsync(null, db => db.Tenants.Where(t => t.Slug == "demo").Select(t => (Guid?)t.Id).FirstAsync()), async db =>
+        {
+            db.Users.Add(new Ecosys.Payroll.Domain.Identity.User { Email = email, DisplayName = "Legacy Operator", PasswordHash = PasswordHasher.Hash(PayrollApiFixture.Password), Roles = ["PlatformAdministrator"] });
+            return await db.SaveChangesAsync();
+        });
+        var op = await app.LoginAsync(email);
+        var res = await op.GetAsync($"{B}/employees");
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        Assert.Contains("OPERATOR_CONSOLE_ONLY", await res.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await op.GetAsync($"{B}/runs")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await op.GetAsync($"{B}/auth/me")).StatusCode);
+        Assert.DoesNotContain("salary.read", (await op.GetJson($"{B}/auth/me"))["permissions"]!.AsArray().Select(p => p.Str()));
+        // And the role can't be handed out inside a customer's organisation.
+        var grant = await op.PostAsJsonAsync($"{B}/auth/users", new { email = "another.operator@demo.ecosys", displayName = "Another", password = "tana-river-delta-91", roles = new[] { "PlatformAdministrator" }, employeeId = (Guid?)null, legalEntityIds = Array.Empty<Guid>() });
+        Assert.Equal(HttpStatusCode.BadRequest, grant.StatusCode);
+    }
+
+    [Fact]
     public async Task Administrators_cannot_change_their_own_roles()
     {
         var admin = await app.LoginAsync("admin@demo.ecosys");

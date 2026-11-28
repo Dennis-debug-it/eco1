@@ -36,7 +36,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const adopt = useCallback((token: string, u: Me) => { tokenStore.set(token); setUser(u) }, [])
 
   const logout = useCallback(() => { tokenStore.clear(); setUser(null) }, [])
-  const can = useCallback((p: string) => !!user && (user.roles.includes('PlatformAdministrator') || user.permissions.includes(p)), [user])
+  // Exactly what the server grants. Operators hold only their own organisation's account permissions.
+  const can = useCallback((p: string) => !!user && user.permissions.includes(p), [user])
 
   const value = useMemo(() => ({ user, loading, login, adopt, logout, can }), [user, loading, login, adopt, logout, can])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

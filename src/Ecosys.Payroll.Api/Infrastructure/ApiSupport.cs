@@ -50,6 +50,9 @@ public sealed class SessionValidator(IMemoryCache cache)
 /// <summary>Builds the per-request <see cref="TenantContext"/> from the validated principal.</summary>
 public sealed class TenantContextMiddleware(RequestDelegate next, IConfiguration config)
 {
+    /// <summary>The tenant-API paths an operator token may use.</summary>
+    private static readonly string[] OperatorPaths = ["/api/payroll/auth", "/api/payroll/hr/me", "/api/payroll/billing/status", "/api/payroll/organisation/banks"];
+
     public async Task InvokeAsync(HttpContext http, TenantContext ctx, SessionValidator sessions, PayrollDbContext db)
     {
         var user = http.User;
@@ -82,6 +85,17 @@ public sealed class TenantContextMiddleware(RequestDelegate next, IConfiguration
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await http.Response.WriteAsJsonAsync(new { title = "Session ended", status = 401, code = "SESSION_REVOKED",
                 detail = "Your session has ended because your password or access changed, or you signed out everywhere. Sign in again." });
+            return;
+        }
+
+        // Operators are not payroll users (AUTHZ-04): their tokens reach the operator console, their own sign-in settings and
+        // the app shell's status calls, never a customer's tenant data, whatever organisation the token names.
+        if (user.Identity?.IsAuthenticated == true && ctx.IsPlatformAdministrator && http.Request.Path.StartsWithSegments("/api/payroll")
+            && !OperatorPaths.Any(p => http.Request.Path.StartsWithSegments(p)))
+        {
+            http.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await http.Response.WriteAsJsonAsync(new { title = "Operator account", status = 403, code = "OPERATOR_CONSOLE_ONLY",
+                detail = "Operator accounts work in the operator console and never open customer payroll or HR records." });
             return;
         }
 
