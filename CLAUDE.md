@@ -39,6 +39,10 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - `SaveChangesAsync` stamps inserts and rejects cross-tenant legal-entity references
   - validate other foreign IDs from request bodies against the caller's legal entity (see `EmployeeEndpoints.ValidateReferencesAsync`)
 - **Authorisation** goes in the service or endpoint via `ITenantContext.Require(Permissions.X)`. Keep salary data behind `salary.read`.
+  - Accounts with more than the Employee role are managed only with `users.manage` (tenant administrators). HR administrators manage employee-only accounts. Nobody changes their own roles.
+  - Never return a credential in an API response for an account with more than employee access: reset by emailed link (`PasswordResetEndpoints.IssueLink`).
+  - Anything that removes a credential or second factor rotates the security stamp and calls `SessionValidator.Invalidate`.
+  - The payroll approval workflow (`AllowPreparerToApprove`, `RequireReviewBeforeApproval`, `MinimumApprovals`) changes only with `payroll.policy`, through `ApprovalWorkflowGuard`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
 - **Sensitive fields** use `FieldEncryptor` converters. Mask them (`FieldEncryptor.Mask`) in logs, audit details and read-only views.
@@ -68,6 +72,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - `/api/v1` shapes are a contract: add fields, never rename or remove them. Reuse the screen endpoints' shared methods (`EmployeeEndpoints.CreateAsync` and the like) so both run the same checks.
   - Webhook events come from audit actions (`IntegrationEventTypes.ForAuditAction`). Give a new event an audit action and a mapping there, and never put pay figures in a payload.
   - Webhook addresses must pass `WebhookAddress`. Never allow private targets outside Development.
+- **Disciplinary documents** are shared with the employee they concern (default) or kept internal. Check `DisciplinaryAccess`: staff need `hr.documents` and `hr.cases`, line managers never see them, and nobody handles unshared disciplinary material about themselves. Never name them in emails.
 - **Uploads** go through `FileStore`, never raw. Serve files only via `/files/{id}`, which re-checks access to the owning record.
 
 ## Layout

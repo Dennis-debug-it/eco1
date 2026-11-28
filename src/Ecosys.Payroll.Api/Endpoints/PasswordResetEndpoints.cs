@@ -50,10 +50,7 @@ public static class PasswordResetEndpoints
             foreach (var (user, tenant) in accounts.Select(x => (x.u, x.t)))
             {
                 if (user.PasswordResetExpiresAt is { } exp && exp - TokenLifetime > now - ResendInterval) continue;
-                var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                user.PasswordResetTokenHash = SignupEndpoints.Hash(token);
-                user.PasswordResetExpiresAt = now.Add(TokenLifetime);
-                var link = Link(config, token);
+                var link = IssueLink(user, config, now);
                 notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.reset.link", "Reset your Ecosys Payroll password",
                     $"We received a request to reset the password for {user.Email} in {tenant.Name} (organisation code '{tenant.Slug}'). Choose a new password here: {link} . " +
                     "The link works for one hour and only once. If you didn't ask for this, ignore this email: your password has not changed.",
@@ -147,6 +144,15 @@ public static class PasswordResetEndpoints
         Results.Json(new { title = "Link not valid", status = 400, code = "RESET_LINK_INVALID", detail = "This reset link has expired or was already used. Request a new one from the sign-in page." }, statusCode: 400);
 
     /// <summary>Any other way of setting the password makes an outstanding reset link useless.</summary>
+    /// <summary>Starts a reset: stores the hash of a new single-use token on the account and returns the link to email.</summary>
+    public static string IssueLink(User user, IConfiguration config, DateTimeOffset now)
+    {
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        user.PasswordResetTokenHash = SignupEndpoints.Hash(token);
+        user.PasswordResetExpiresAt = now.Add(TokenLifetime);
+        return Link(config, token);
+    }
+
     public static void ClearResetToken(User u) { u.PasswordResetTokenHash = null; u.PasswordResetExpiresAt = null; }
 
     private static string Link(IConfiguration config, string token) =>

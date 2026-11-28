@@ -173,6 +173,7 @@ public static class OrganisationEndpoints
             await plan.EnsureCanAddLegalEntityAsync(ct);
             body.Id = Guid.NewGuid(); body.TenantId = ctx.RequireTenant();
             ValidateEntity(body);
+            if (!ctx.Has(Permissions.PayrollPolicyManage)) ApprovalWorkflowGuard.CopyTo(new PayrollSettings(), body.Settings); // the default (strictest) workflow
             db.LegalEntities.Add(body);
             audit.Record("legal_entity.created", nameof(LegalEntity), body.Id, new { body.Name, body.TaxPin });
             await db.SaveChangesAsync(ct);
@@ -183,6 +184,7 @@ public static class OrganisationEndpoints
             ctx.Require(Permissions.OrganisationManage); ctx.RequireLegalEntity(id);
             var e = await db.LegalEntities.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(LegalEntity), id);
             ValidateEntity(body);
+            ApprovalWorkflowGuard.Guard(ctx, audit, e, body.Settings);
             e.Name = body.Name; e.RegistrationNumber = body.RegistrationNumber; e.TaxPin = body.TaxPin; e.NssfEmployerNumber = body.NssfEmployerNumber; e.ShifEmployerNumber = body.ShifEmployerNumber;
             e.NitaRegistrationNumber = body.NitaRegistrationNumber; e.Address = body.Address; e.Email = body.Email; e.Phone = body.Phone; e.CurrencyCode = body.CurrencyCode;
             e.FinancialYearStartMonth = body.FinancialYearStartMonth; e.IsActive = body.IsActive; e.Settings = body.Settings;
@@ -257,5 +259,38 @@ public static class OrganisationEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+    }
+}
+
+/// <summary>
+/// The payroll approval workflow in <see cref="PayrollSettings"/>. Only <c>payroll.policy</c> holders (tenant administrators) may
+/// change it: an HR administrator manages the organisation but must not be able to let one person prepare and approve payroll.
+/// Any weakening is audited separately so it stands out in the audit trail.
+/// </summary>
+public static class ApprovalWorkflowGuard
+{
+    public static bool Same(PayrollSettings a, PayrollSettings b) =>
+        a.AllowPreparerToApprove == b.AllowPreparerToApprove && a.RequireReviewBeforeApproval == b.RequireReviewBeforeApproval && a.MinimumApprovals == b.MinimumApprovals;
+
+    public static void CopyTo(PayrollSettings from, PayrollSettings to)
+    {
+        to.AllowPreparerToApprove = from.AllowPreparerToApprove; to.RequireReviewBeforeApproval = from.RequireReviewBeforeApproval; to.MinimumApprovals = from.MinimumApprovals;
+    }
+
+    public static void Guard(ITenantContext ctx, AuditService audit, LegalEntity entity, PayrollSettings proposed)
+    {
+        var current = entity.Settings;
+        if (Same(current, proposed)) return;
+        if (!ctx.Has(Permissions.PayrollPolicyManage))
+            throw new ForbiddenException("Only a tenant administrator can change the payroll approval workflow.");
+        var weakened = (proposed.AllowPreparerToApprove && !current.AllowPreparerToApprove)
+            || (!proposed.RequireReviewBeforeApproval && current.RequireReviewBeforeApproval)
+            || proposed.MinimumApprovals < current.MinimumApprovals;
+        var change = new
+        {
+            before = new { current.AllowPreparerToApprove, current.RequireReviewBeforeApproval, current.MinimumApprovals },
+            after = new { proposed.AllowPreparerToApprove, proposed.RequireReviewBeforeApproval, proposed.MinimumApprovals },
+        };
+        audit.Record(weakened ? "payroll.policy.weakened" : "payroll.policy.changed", nameof(LegalEntity), entity.Id, change, entity.Id);
     }
 }

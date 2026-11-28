@@ -21,7 +21,7 @@ const options: { id: Mode; title: string; detail: string }[] = [
 ]
 
 /** The approval steps a payroll run goes through for this legal entity. */
-export function ApprovalWorkflow({ settings, onChange }: { settings: Settings; onChange: (s: Settings) => void }) {
+export function ApprovalWorkflow({ settings, onChange, readOnly }: { settings: Settings; onChange: (s: Settings) => void; readOnly?: boolean }) {
   const mode = approvalMode(settings)
   const pick = (m: Mode) => onChange({
     ...settings,
@@ -32,17 +32,17 @@ export function ApprovalWorkflow({ settings, onChange }: { settings: Settings; o
   return (
     <fieldset style={{ border: 0, padding: 0, margin: '0 0 12px' }}>
       <legend><h3 style={{ margin: '0 0 6px' }}>Approval workflow</h3></legend>
-      <p className="small muted" style={{ marginTop: 0 }}>Who has to sign off a payroll run before it is locked and paid.</p>
+      <p className="small muted" style={{ marginTop: 0 }}>Who has to sign off a payroll run before it is locked and paid.{readOnly && ' Only a tenant administrator can change this.'}</p>
       {options.map(o => (
         <label key={o.id} className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8, cursor: 'pointer' }}>
-          <input type="radio" name="approval-mode" checked={mode === o.id} onChange={() => pick(o.id)} style={{ marginTop: 3 }} />
+          <input type="radio" name="approval-mode" checked={mode === o.id} disabled={readOnly} onChange={() => pick(o.id)} style={{ marginTop: 3 }} />
           <span><b>{o.title}</b><br /><span className="muted">{o.detail}</span></span>
         </label>
       ))}
       {mode === 'solo' && <div className="alert warn">No second person checks the payroll before money goes out. Keep this only while one person handles payroll, and have someone outside payroll look at the register and bank file each month.</div>}
       {mode !== 'solo' && (
         <label className="field" style={{ maxWidth: 260 }}>Approvers needed
-          <select value={settings.minimumApprovals || 1} onChange={e => onChange({ ...settings, minimumApprovals: Number(e.target.value) })}>
+          <select value={settings.minimumApprovals || 1} disabled={readOnly} onChange={e => onChange({ ...settings, minimumApprovals: Number(e.target.value) })}>
             {[1, 2, 3, 4, 5].map(n => <option key={n} value={n}>{n === 1 ? '1 approver' : `${n} different approvers`}</option>)}
           </select>
         </label>

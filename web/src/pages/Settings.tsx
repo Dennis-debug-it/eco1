@@ -46,22 +46,29 @@ function MySecurity() {
 function TwoStep() {
   const { user, logout } = useAuth()
   const [code, setCode] = useState('')
-  const disable = useMutation({ mutationFn: () => api.post('/api/payroll/auth/mfa/disable', { code }), onSuccess: logout })
+  const [password, setPassword] = useState('')
+  const disable = useMutation({ mutationFn: () => api.post('/api/payroll/auth/mfa/disable', { code, password }), onSuccess: logout })
   if (!user) return null
   if (!user.mfaEnabled) return <MfaEnrol />
   return (
     <div className="card">
       <h2>Two-step verification <Badge status="Active">On</Badge></h2>
-      <p className="small">Sign-ins require a code from your authenticator app.{user.mfaRequired && ' Your role requires this; turning it off will block payroll access until you enrol again.'}</p>
-      <ErrorBox error={disable.error} />
-      <div className="toolbar"><input inputMode="numeric" maxLength={6} placeholder="Current code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} aria-label="Current code" /><button className="btn danger" disabled={code.length !== 6 || disable.isPending} onClick={() => disable.mutate()}>Turn off</button></div>
+      <p className="small">Sign-ins require a code from your authenticator app.</p>
+      {user.mfaRequired ? <p className="small muted">Your role requires two-step verification, so it stays on. If you lose your phone, ask an administrator to reset it and enrol again.</p> : <>
+        <ErrorBox error={disable.error} />
+        <div className="toolbar"><PasswordInput placeholder="Password" value={password} onChange={e => setPassword(e.target.value)} aria-label="Password" /><input inputMode="numeric" maxLength={6} placeholder="Current code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} aria-label="Current code" /><button className="btn danger" disabled={code.length !== 6 || !password || disable.isPending} onClick={() => disable.mutate()}>Turn off</button></div>
+        <p className="small muted">Turning it off signs you out everywhere.</p></>}
     </div>
   )
 }
 
 function Users() {
   const qc = useQueryClient()
-  const { user: me } = useAuth()
+  const { user: me, can } = useAuth()
+  // Tenant administrators manage every account; HR administrators manage employee-only (self-service) accounts.
+  const admin = can(P.UsersManage)
+  const employeeOnly = (rs: string[]) => rs.every(r => r === 'Employee')
+  const canManage = (u: User) => admin || employeeOnly(u.roles)
   const users = useQuery({ queryKey: ['users'], queryFn: () => api.get<User[]>('/api/payroll/auth/users') })
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => api.get<{ role: string; permissions: string[] }[]>('/api/payroll/auth/roles') })
   const les = useLegalEntities()
@@ -72,7 +79,8 @@ function Users() {
   const toggle = (r: string) => setF({ ...f, roles: f.roles.includes(r) ? f.roles.filter(x => x !== r) : [...f.roles, r] })
   const refresh = () => qc.invalidateQueries({ queryKey: ['users'] })
   const unlock = useMutation({ mutationFn: (id: string) => api.post(`/api/payroll/auth/users/${id}/unlock`), onSuccess: refresh })
-  const resetPwd = useMutation({ mutationFn: (u: User) => api.post<{ temporaryPassword: string }>(`/api/payroll/auth/users/${u.id}/password`, {}).then(r => ({ ...r, user: u })), onSuccess: refresh })
+  const resetPwd = useMutation({ mutationFn: ({ u, temporary }: { u: User; temporary: boolean }) => api.post<{ temporaryPassword?: string; emailedTo?: string }>(`/api/payroll/auth/users/${u.id}/password`, { temporary }).then(r => ({ ...r, user: u })), onSuccess: refresh })
+  const assignable = (roles.data?.map(r => r.role) ?? []).filter(r => r !== 'PlatformAdministrator' && (admin || r === 'Employee'))
   const [edit, setEdit] = useState<User | null>(null)
   const locked = (u: User) => !!u.lockedUntil && new Date(u.lockedUntil) > new Date()
   return (
@@ -80,12 +88,15 @@ function Users() {
       <div className="actions" style={{ marginBottom: 12 }}><button className="btn primary" onClick={() => setShow(true)}>New user</button><span className="muted small">Salary visibility is a separate permission — HR administrators do not see remuneration by default.</span></div>
       <div className="grid c2">
         <div className="card"><h2>Users</h2><ErrorBox error={reset.error ?? unlock.error ?? resetPwd.error} />
-          {resetPwd.data && <div className="alert info">Temporary password for {resetPwd.data.user.displayName}: <b className="mono">{resetPwd.data.temporaryPassword}</b>. Give it to them in person or by phone. It works once; they choose their own at sign-in. It won't be shown again.</div>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
+          {resetPwd.data?.temporaryPassword && <div className="alert info">One-time password for {resetPwd.data.user.displayName}: <b className="mono">{resetPwd.data.temporaryPassword}</b>. Give it to them in person. It works once; they choose their own at sign-in. It won't be shown again.</div>}
+          {resetPwd.data?.emailedTo && <div className="alert info">A reset link was emailed to {resetPwd.data.emailedTo}. It works for one hour. Their sessions have ended.</div>}
+          {!admin && <p className="small muted">You can manage self-service (employee) accounts. A tenant administrator manages accounts with payroll, HR or administrator access.</p>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
           <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">On</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
-            <td className="actions">{u.id !== me?.id && <>
+            <td className="actions">{u.id !== me?.id && canManage(u) && <>
               <button className="btn sm" onClick={() => setEdit(u)}>Edit</button>
               {locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u.id)}>Unlock</button>}
-              {u.isActive && <button className="btn sm" onClick={() => { if (confirm(`Issue a temporary password for ${u.displayName}? Their current sessions end.`)) resetPwd.mutate(u) }}>Reset password</button>}
+              {u.isActive && <button className="btn sm" onClick={() => { if (confirm(`Email ${u.displayName} a link to choose a new password? Their current sessions end.`)) resetPwd.mutate({ u, temporary: false }) }}>Send reset link</button>}
+              {u.isActive && employeeOnly(u.roles) && <button className="btn sm" onClick={() => { if (confirm(`Issue a one-time password for ${u.displayName} to hand over in person? Their current sessions end.`)) resetPwd.mutate({ u, temporary: true }) }}>One-time password</button>}
               {u.mfaEnabled && <button className="btn sm" onClick={() => { if (confirm(`Reset two-step verification for ${u.displayName}? They will need to enrol again.`)) reset.mutate(u.id) }}>Reset 2-step</button>}</>}</td></tr>)}</tbody></table></div>}</div>
         <div className="card"><h2>Roles and permissions</h2>{roles.isLoading ? <Loading /> : <table><thead><tr><th>Role</th><th>Permissions</th></tr></thead><tbody>{roles.data?.map(r => <tr key={r.role}><td><b>{human(r.role)}</b></td><td style={{ whiteSpace: 'normal' }} className="small mono">{r.permissions.join(' · ')}</td></tr>)}</tbody></table>}</div>
       </div>
@@ -98,11 +109,11 @@ function Users() {
           <Field label="Mobile (WhatsApp alerts)"><input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} placeholder="+2547…" /></Field>
           <Field label="Linked employee id (self-service)"><input value={f.employeeId} onChange={e => setF({ ...f, employeeId: e.target.value })} placeholder="optional" /></Field>
         </div>
-        <h3>Roles</h3>{roles.data?.filter(r => r.role !== 'PlatformAdministrator').map(r => <label key={r.role} className="field inline"><input type="checkbox" checked={f.roles.includes(r.role)} onChange={() => toggle(r.role)} /> {human(r.role)}</label>)}
+        <h3>Roles</h3>{assignable.map(r => <label key={r} className="field inline"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle(r)} /> {human(r)}</label>)}
         {les.data && les.data.length > 1 && <><h3>Restrict to legal entities (none = all)</h3>{les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={f.legalEntityIds.includes(l.id)} onChange={() => setF({ ...f, legalEntityIds: f.legalEntityIds.includes(l.id) ? f.legalEntityIds.filter(x => x !== l.id) : [...f.legalEntityIds, l.id] })} /> {l.name}</label>)}</>}
         <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setShow(false)}>Cancel</button><button className="btn primary" disabled={m.isPending || !f.email || !f.displayName || f.password.length < 10 || f.roles.length === 0} onClick={() => m.mutate()}>Create</button></div>
       </Modal>}
-      {edit && <EditUser user={edit} roles={roles.data?.map(r => r.role).filter(r => r !== 'PlatformAdministrator') ?? []} onClose={() => { setEdit(null); refresh() }} />}
+      {edit && <EditUser user={edit} roles={assignable} onClose={() => { setEdit(null); refresh() }} />}
     </>
   )
 }
