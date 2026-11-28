@@ -46,6 +46,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - The payroll approval workflow (`AllowPreparerToApprove`, `RequireReviewBeforeApproval`, `MinimumApprovals`) changes only with `payroll.policy`, through `ApprovalWorkflowGuard`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
+- **Concurrency.** `PayrollRun`, `PaymentBatch`, `PayrollPayment` and `User` carry xmin as a concurrency token. A method that decides something about a run calls `db.Claim(run)` after loading it, so a concurrent decision fails with `DbUpdateConcurrencyException` (409 `CONCURRENT_UPDATE`) instead of both being saved.
 - **Sensitive fields** use `FieldEncryptor` converters. Mask them (`FieldEncryptor.Mask`) in logs, audit details and read-only views.
 - **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work.
 - **New settings fields** on JSON-mapped types (`PayrollSettings`) load as `default` for existing rows. Add a backfill migration and defensive defaults.

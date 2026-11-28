@@ -153,11 +153,16 @@ public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log) 
             DomainException d => (StatusCodes.Status400BadRequest, "Validation failed", d.Code),
             Ecosys.Payroll.Engine.Rules.StatutoryConfigurationException => (StatusCodes.Status422UnprocessableEntity, "Statutory configuration error", "STATUTORY_CONFIG"),
             BadHttpRequestException => (StatusCodes.Status400BadRequest, "Bad request", "BAD_REQUEST"),
+            Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "Changed by someone else", "CONCURRENT_UPDATE"),
             _ => (0, "", ""),
         };
         if (status == 0) { log.LogError(ex, "Unhandled exception"); return false; }
+        // Nothing was saved; the database message would only confuse.
+        var detail = ex is Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException
+            ? "Someone else changed this record while you were working on it, so nothing was saved. Reload and try again."
+            : ex.Message;
         http.Response.StatusCode = status;
-        await http.Response.WriteAsJsonAsync(new { type = $"https://ecosys.example/problems/{code.ToLowerInvariant()}", title, status, detail = ex.Message, code }, ct);
+        await http.Response.WriteAsJsonAsync(new { type = $"https://ecosys.example/problems/{code.ToLowerInvariant()}", title, status, detail, code }, ct);
         return true;
     }
 }

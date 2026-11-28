@@ -306,7 +306,23 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
             e.HasIndex(x => x.EmailVerificationTokenHash);
             e.HasIndex(x => x.PasswordResetTokenHash);
         });
+
+        // ---- Optimistic concurrency ------------------------------------------------------
+        // PostgreSQL's xmin changes on every update, so an UPDATE carrying a stale value matches no row and SaveChanges throws
+        // DbUpdateConcurrencyException (409 to the client). Two people approving, paying or finalising the same run at once,
+        // or two sign-ins racing on the same authenticator code, can't both succeed. No column is added: xmin is a system column.
+        foreach (var type in new[] { typeof(PayrollRun), typeof(PaymentBatch), typeof(PayrollPayment), typeof(User) })
+            b.Entity(type).Property<uint>(RowVersion).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
     }
+
+    /// <summary>Shadow property mapped to PostgreSQL's xmin on rows guarded against lost updates.</summary>
+    public const string RowVersion = "RowVersion";
+
+    /// <summary>
+    /// Makes SaveChanges update the run's row even if no column changed, so the xmin check runs: a decision about a run fails
+    /// if anyone else changed the run since it was loaded.
+    /// </summary>
+    public void Claim(PayrollRun run) => Entry(run).Property(x => x.UpdatedAt).IsModified = true;
 
     private void TenantEntity<T>(ModelBuilder b, Action<EntityTypeBuilder<T>> configure) where T : TenantEntity
     {

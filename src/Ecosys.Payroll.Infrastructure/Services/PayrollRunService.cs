@@ -199,6 +199,7 @@ public sealed class PayrollRunService(
     {
         tenant.Require(Permissions.PayrollPrepare);
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status != PayrollRunStatus.Calculated) throw new InvalidStateException("Only a calculated run can be submitted for review.");
         if (run.ErrorCount > 0) throw new InvalidStateException($"Run has {run.ErrorCount} validation error(s) that must be resolved before submission.");
         if (run.EmployeeCount == 0) throw new InvalidStateException("Run has no employees.");
@@ -224,6 +225,7 @@ public sealed class PayrollRunService(
     {
         tenant.Require(Permissions.PayrollReview);
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status != PayrollRunStatus.UnderReview) throw new InvalidStateException("Only a submitted run can be reviewed.");
         if (run.ReviewedBy is not null) throw new InvalidStateException("This submission has already been reviewed.");
         if (run.ErrorCount > 0) throw new InvalidStateException("The run has validation errors; send it back instead.");
@@ -250,6 +252,7 @@ public sealed class PayrollRunService(
         tenant.Require(Permissions.PayrollApprove);
         await migration.EnsureLiveAsync("approve payroll", ct);
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status != PayrollRunStatus.UnderReview) throw new InvalidStateException("Only a run under review can be approved.");
         var entity = await db.LegalEntities.FirstAsync(e => e.Id == run.LegalEntityId, ct);
         var me = tenant.RequireUser();
@@ -292,6 +295,7 @@ public sealed class PayrollRunService(
         if (!tenant.Has(Permissions.PayrollApprove) && !tenant.Has(Permissions.PayrollReview)) throw new ForbiddenException("Reviewer or approver permission required.");
         if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("A rejection reason is required.", "VALIDATION");
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status != PayrollRunStatus.UnderReview) throw new InvalidStateException("Only a run under review can be rejected.");
         var from = run.Status;
         run.Transition(PayrollRunStatus.Rejected);
@@ -307,6 +311,7 @@ public sealed class PayrollRunService(
         tenant.Require(Permissions.PaymentsManage);
         await migration.EnsureLiveAsync("make a payment file", ct);
         var run = await LoadAsync(runId, includeEmployees: true, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status is not (PayrollRunStatus.Approved or PayrollRunStatus.PaymentProcessing)) throw new InvalidStateException("Payment files can only be generated for an approved run.");
 
         var period = await db.PayrollPeriods.FirstAsync(p => p.Id == run.PayrollPeriodId, ct);
@@ -421,6 +426,7 @@ public sealed class PayrollRunService(
         tenant.Require(Permissions.PaymentsManage);
         await migration.EnsureLiveAsync("confirm payments", ct);
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status != PayrollRunStatus.PaymentProcessing) throw new InvalidStateException("Run is not in payment processing.");
         var batch = await db.PaymentBatches.FirstOrDefaultAsync(b => b.Id == batchId && b.PayrollRunId == runId, ct) ?? throw new NotFoundException("PaymentBatch", batchId);
         var payments = await db.PayrollPayments.Where(p => p.PaymentBatchId == batchId).ToListAsync(ct);
@@ -447,6 +453,7 @@ public sealed class PayrollRunService(
         tenant.Require(Permissions.PayrollFinalise);
         await migration.EnsureLiveAsync("finalise payroll", ct);
         var run = await LoadAsync(runId, includeEmployees: true, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status is not (PayrollRunStatus.Paid or PayrollRunStatus.Approved)) throw new InvalidStateException("Only a paid (or approved, for cash payrolls) run can be finalised.");
         if (run.Status == PayrollRunStatus.Approved)
         {
@@ -515,6 +522,7 @@ public sealed class PayrollRunService(
         tenant.Require(Permissions.PayrollReverse);
         if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("A reversal reason is required.", "VALIDATION");
         var run = await LoadAsync(runId, includeEmployees: false, ct);
+        db.Claim(run); // concurrent decisions on the same run conflict instead of both succeeding
         if (run.Status is not (PayrollRunStatus.Approved or PayrollRunStatus.Finalised)) throw new InvalidStateException("Only approved or finalised runs can be reversed.");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
