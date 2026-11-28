@@ -67,9 +67,21 @@ if (builder.Configuration.GetValue("Payroll:BehindProxy", false))
     builder.Services.Configure<ForwardedHeadersOptions>(o =>
     {
         o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-        o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); // the proxy is the only route in (container network)
+        // X-Forwarded-* is believed only from the proxy. Name it with Payroll:KnownProxies (addresses) or
+        // Payroll:KnownNetworks (CIDR); by default only private and loopback peers count, which covers a proxy on the same
+        // container network but never someone on the internet who reaches the API port directly with a forged header.
+        o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
+        foreach (var ip in builder.Configuration.GetValue("Payroll:KnownProxies", "")!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            o.KnownProxies.Add(System.Net.IPAddress.Parse(ip));
+        var networks = builder.Configuration.GetValue("Payroll:KnownNetworks", "")!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (networks.Length == 0 && o.KnownProxies.Count == 0)
+            networks = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"];
+        foreach (var n in networks) o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(n));
         o.ForwardLimit = 1;
     });
+// Request size: uploads are at most 5 MB a file, so no request needs more than this (the 30 MB server default is too generous).
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = Uploads.MaxRequestBytes);
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = Uploads.MaxRequestBytes);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
     .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:5173"])
     .AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition")));
@@ -181,6 +193,8 @@ app.MapFallbackToFile("index.html").AllowAnonymous();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
+    // Safe on a rolling deploy: EF Core (Npgsql 9+) locks the migrations history table while migrating, so a second
+    // instance waits and then finds nothing to apply. Set Payroll:MigrateOnStartup=false to migrate from a release step.
     if (app.Configuration.GetValue("Payroll:MigrateOnStartup", true)) await db.Database.MigrateAsync();
     var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
     await seeder.SeedPlatformRulesAsync();

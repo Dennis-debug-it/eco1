@@ -66,6 +66,7 @@ public static class AuthEndpoints
                 return response;
             }
 
+            if (tenant is null || user?.PasswordHash is null) PasswordHasher.SpendEquivalentTime(req.Password ?? ""); // same time as a real check
             if (tenant is null || user?.PasswordHash is null || !PasswordHasher.Verify(req.Password ?? "", user.PasswordHash))
                 return await FailAsync("auth.login.failed", Results.Problem("Invalid tenant, email or password.", statusCode: 401, title: "Unauthorised"));
             // Self-service sign-ups confirm their email before the first sign-in (checked after the password, so it reveals nothing).

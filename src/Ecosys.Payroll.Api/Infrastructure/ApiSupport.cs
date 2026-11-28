@@ -169,6 +169,35 @@ public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log) 
 
 public sealed record Page<T>(IReadOnlyList<T> Items, int Total, int Offset, int Limit);
 
+/// <summary>
+/// Reading uploads. Every file is size-checked before it is copied into memory (FileStore would refuse it later anyway),
+/// and a request carries at most <see cref="MaxFiles"/> files; Program caps the whole request body at <see cref="MaxRequestBytes"/>.
+/// </summary>
+public static class Uploads
+{
+    public const int MaxFiles = 10;
+    public const long MaxRequestBytes = 12 * 1024 * 1024;
+
+    public static void EnsureSize(IFormFile f)
+    {
+        if (f.Length > Ecosys.Payroll.Infrastructure.Services.Hr.FileStore.MaxBytes)
+            throw new DomainException($"'{f.FileName}' is larger than {Ecosys.Payroll.Infrastructure.Services.Hr.FileStore.MaxBytes / 1024 / 1024} MB.", "VALIDATION");
+    }
+
+    public static async Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct)
+    {
+        EnsureSize(f);
+        using var ms = new MemoryStream((int)f.Length);
+        await f.CopyToAsync(ms, ct);
+        return ms.ToArray();
+    }
+
+    public static void EnsureCount(IFormFileCollection files)
+    {
+        if (files.Count > MaxFiles) throw new DomainException($"Attach at most {MaxFiles} files at a time.", "VALIDATION");
+    }
+}
+
 public static class Paging
 {
     public static (int Offset, int Limit) Normalise(int? offset, int? limit) => (Math.Max(0, offset ?? 0), Math.Clamp(limit ?? 50, 1, 500));

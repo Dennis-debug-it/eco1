@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Domain.Leave;
@@ -111,6 +112,7 @@ public static class LeaveEndpoints
             var r = await db.LeaveRequests.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(LeaveRequest), id);
             if (r.EmployeeId != ctx.EmployeeId) ctx.Require(Permissions.LeaveApprove);
             if (r.Status != LeaveRequestStatus.Pending) throw new InvalidStateException("Evidence can only be attached while the request is pending.");
+            Uploads.EnsureSize(file);
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
             var stored = await files.SaveAsync(file.FileName, ms.ToArray(), nameof(LeaveRequest), r.Id, r.EmployeeId, ct);

@@ -152,6 +152,9 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
 /// <summary>Background dispatcher for the notification outbox with exponential back-off (max 6 attempts).</summary>
 public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<NotificationDispatcher> log, IConfiguration config) : BackgroundService
 {
+    /// <summary>How long a claimed message is reserved for the replica sending it.</summary>
+    public static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var interval = TimeSpan.FromSeconds(config.GetValue("Notifications:PollSeconds", 10));
@@ -170,8 +173,17 @@ public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<
         var sender = scope.ServiceProvider.GetRequiredService<INotificationSender>();
         using var isolationOff = db.SuppressTenantIsolation(); // system worker processes all tenants' outboxes
         var now = DateTimeOffset.UtcNow;
-        var due = await db.NotificationMessages.Where(m => m.Status == NotificationStatus.Pending && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
+        var candidates = await db.NotificationMessages.Where(m => m.Status == NotificationStatus.Pending && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
             .OrderBy(m => m.CreatedAt).Take(50).ToListAsync(ct);
+        // Claim each message before sending it: an UPDATE that only matches while the message is still due, moving its next
+        // attempt out by a lease. With several API replicas, only one claims a given message; if that replica dies mid-send,
+        // the lease runs out and another sends it (the provider deduplicates on the message id).
+        var due = new List<NotificationMessage>();
+        var lease = now.Add(ClaimLease);
+        foreach (var m in candidates)
+            if (await db.NotificationMessages.Where(x => x.Id == m.Id && x.Status == NotificationStatus.Pending && (x.NextAttemptAt == null || x.NextAttemptAt <= now))
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.NextAttemptAt, lease), ct) == 1)
+                due.Add(m);
         foreach (var m in due)
         {
             m.Attempts++;

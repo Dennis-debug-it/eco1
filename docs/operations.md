@@ -203,6 +203,10 @@ Every operator and billing action is written to the customer's own audit log, so
 
 Each server caches a customer's plan and status for up to 30 seconds, so a change made on one server reaches the others within that time. The billing cycle can run on several servers at once without double-billing (one invoice per subscription per period is enforced by the database). Running it on one server is enough: set `Saas__BillingJobEnabled=false` on the others.
 
+Notifications and webhooks are safe to dispatch from every server: each message is claimed by one server before it is sent, and a claim lapses after five minutes if that server stops, so the message is then sent by another (the notification provider and webhook receivers deduplicate on the message or delivery id). Database migrations at start-up are serialised by a lock on the migrations table, so a rolling deploy can start several servers at once; to migrate from a release step instead, set `Payroll__MigrateOnStartup=false`.
+
+**Behind a load balancer or proxy.** With `Payroll__BehindProxy=true` the client address (for the sign-in throttle and the audit log) is taken from `X-Forwarded-For`, but only when the request comes from a trusted proxy. By default that means a private or loopback address (a proxy on the same Docker network, as in `docker-compose.prod.yml`). If the proxy reaches the application from a public address, list it with `Payroll__KnownProxies=203.0.113.10` (comma-separated addresses) or `Payroll__KnownNetworks=203.0.113.0/28` (CIDR). Never publish the application port itself to the internet.
+
 
 
 ## 10. Moving a customer in from another payroll system

@@ -13,11 +13,12 @@ RUN npm run build
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS api
 WORKDIR /src
 COPY Directory.Build.props Ecosys.Payroll.slnx ./
-COPY src/Ecosys.Payroll.Engine/Ecosys.Payroll.Engine.csproj src/Ecosys.Payroll.Engine/
-COPY src/Ecosys.Payroll.Domain/Ecosys.Payroll.Domain.csproj src/Ecosys.Payroll.Domain/
-COPY src/Ecosys.Payroll.Infrastructure/Ecosys.Payroll.Infrastructure.csproj src/Ecosys.Payroll.Infrastructure/
-COPY src/Ecosys.Payroll.Api/Ecosys.Payroll.Api.csproj src/Ecosys.Payroll.Api/
-RUN dotnet restore src/Ecosys.Payroll.Api/Ecosys.Payroll.Api.csproj
+COPY src/Ecosys.Payroll.Engine/Ecosys.Payroll.Engine.csproj src/Ecosys.Payroll.Engine/packages.lock.json src/Ecosys.Payroll.Engine/
+COPY src/Ecosys.Payroll.Domain/Ecosys.Payroll.Domain.csproj src/Ecosys.Payroll.Domain/packages.lock.json src/Ecosys.Payroll.Domain/
+COPY src/Ecosys.Payroll.Infrastructure/Ecosys.Payroll.Infrastructure.csproj src/Ecosys.Payroll.Infrastructure/packages.lock.json src/Ecosys.Payroll.Infrastructure/
+COPY src/Ecosys.Payroll.Api/Ecosys.Payroll.Api.csproj src/Ecosys.Payroll.Api/packages.lock.json src/Ecosys.Payroll.Api/
+# Locked mode: the image is built from exactly the package versions in the committed lock files.
+RUN dotnet restore src/Ecosys.Payroll.Api/Ecosys.Payroll.Api.csproj --locked-mode
 COPY src/ src/
 RUN dotnet publish src/Ecosys.Payroll.Api/Ecosys.Payroll.Api.csproj -c Release -o /app --no-restore /p:UseAppHost=false
 

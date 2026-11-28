@@ -27,7 +27,9 @@ public sealed class FieldEncryptor
     public string? Encrypt(string? plaintext)
     {
         if (plaintext is null) return null;
-        if (plaintext.StartsWith(Prefix, StringComparison.Ordinal)) return plaintext;
+        // Already ciphertext (re-saving a loaded value): keep it, but only if it really is ours. Text that merely starts
+        // with the prefix, e.g. typed into a form, is encrypted like any other value instead of being stored undecryptable.
+        if (plaintext.StartsWith(Prefix, StringComparison.Ordinal) && TryDecrypt(plaintext, out _)) return plaintext;
         var nonce = RandomNumberGenerator.GetBytes(AesGcm.NonceByteSizes.MaxSize);
         var plain = Encoding.UTF8.GetBytes(plaintext);
         var cipher = new byte[plain.Length];
@@ -57,6 +59,12 @@ public sealed class FieldEncryptor
         return Encoding.UTF8.GetString(plain);
     }
 
+    private bool TryDecrypt(string stored, out string? plain)
+    {
+        try { plain = Decrypt(stored); return true; }
+        catch (Exception ex) when (ex is FormatException or CryptographicException or ArgumentException) { plain = null; return false; }
+    }
+
     public ValueConverter<string?, string?> Converter() => new(v => Encrypt(v), v => Decrypt(v));
     public ValueConverter<string, string> RequiredConverter() => new(v => Encrypt(v)!, v => Decrypt(v)!);
 
@@ -77,15 +85,25 @@ public static class PasswordHasher
         return $"pbkdf2:{Iterations}:{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
     }
 
+    /// <summary>False for a wrong password or a stored value that isn't a hash this class wrote (never throws).</summary>
     public static bool Verify(string password, string? stored)
     {
         if (stored is null) return false;
         var parts = stored.Split(':');
-        if (parts.Length != 4 || parts[0] != "pbkdf2") return false;
-        var iterations = int.Parse(parts[1]);
-        var salt = Convert.FromBase64String(parts[2]);
-        var expected = Convert.FromBase64String(parts[3]);
+        if (parts.Length != 4 || parts[0] != "pbkdf2" || !int.TryParse(parts[1], out var iterations) || iterations is < 1 or > 10_000_000) return false;
+        byte[] salt, expected;
+        try { salt = Convert.FromBase64String(parts[2]); expected = Convert.FromBase64String(parts[3]); }
+        catch (FormatException) { return false; }
+        if (expected.Length == 0) return false;
         var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
         return CryptographicOperations.FixedTimeEquals(actual, expected);
     }
+
+    /// <summary>
+    /// Costs the same as checking a real password, for sign-ins to accounts that don't exist: otherwise the quick answer
+    /// for an unknown email tells an attacker which addresses have accounts.
+    /// </summary>
+    public static void SpendEquivalentTime(string password) => Verify(password, DummyHash.Value);
+
+    private static readonly Lazy<string> DummyHash = new(() => Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(18))));
 }

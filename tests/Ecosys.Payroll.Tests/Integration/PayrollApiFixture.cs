@@ -64,11 +64,18 @@ public class PayrollApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         }.Concat(ExtraSettings))
             builder.UseSetting(k, v);
         // Webhooks are captured instead of sent over the network.
-        builder.ConfigureTestServices(s => s.AddSingleton<IWebhookSender>(Webhooks));
+        builder.ConfigureTestServices(s =>
+        {
+            s.AddSingleton<IWebhookSender>(Webhooks);
+            s.AddSingleton<Ecosys.Payroll.Infrastructure.Services.INotificationSender>(Notifications);
+        });
     }
 
     /// <summary>Every webhook the dispatcher sends, and the answers the fake receivers give.</summary>
     public RecordingWebhookSender Webhooks { get; } = new();
+
+    /// <summary>Every notification handed to the provider.</summary>
+    public RecordingNotificationSender Notifications { get; } = new();
 
     public async Task InitializeAsync()
     {
@@ -126,6 +133,19 @@ public class PayrollApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         var body = await res.Content.ReadFromJsonAsync<JsonObject>(Json);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body!["token"]!.GetValue<string>());
         return client;
+    }
+}
+
+/// <summary>Counts every notification the dispatcher hands to the provider, per message.</summary>
+public sealed class RecordingNotificationSender : Ecosys.Payroll.Infrastructure.Services.INotificationSender
+{
+    public System.Collections.Concurrent.ConcurrentDictionary<Guid, int> Sends { get; } = new();
+
+    public async Task<string?> SendAsync(Ecosys.Payroll.Domain.Payroll.NotificationMessage m, CancellationToken ct)
+    {
+        Sends.AddOrUpdate(m.Id, 1, (_, n) => n + 1);
+        await Task.Delay(5, ct); // long enough for a second worker to race
+        return "test";
     }
 }
 

@@ -113,6 +113,18 @@ public class SecurityTests(PayrollApiFixture app)
     }
 
     [Fact]
+    public async Task Oversized_uploads_are_refused_before_they_are_read()
+    {
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        var employee = await app.WithDbAsync(null, db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db.Employees.Select(e => e.Id)));
+        var big = new byte[6 * 1024 * 1024]; "%PDF-1.4"u8.CopyTo(big);
+        var form = new MultipartFormDataContent { { new ByteArrayContent(big), "file", "huge.pdf" }, { new StringContent($$"""{"employeeId":"{{employee}}","category":"Other","title":"Huge","visibleToEmployee":false}"""), "meta" } };
+        var res = await hr.PostAsync($"{B}/documents", form);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Contains("larger than 5 MB", await res.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
     public async Task Responses_carry_security_headers()
     {
         var res = await app.CreateClient().GetAsync("/health");

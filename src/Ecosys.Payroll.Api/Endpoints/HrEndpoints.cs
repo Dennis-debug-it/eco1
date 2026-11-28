@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Employees;
 using Ecosys.Payroll.Domain.Hr;
@@ -79,7 +80,7 @@ public sealed record ExpenseDraft(string Title, List<ExpenseLine> Lines, Reimbur
 
 public static class HrEndpoints
 {
-    private static async Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct) { using var ms = new MemoryStream(); await f.CopyToAsync(ms, ct); return ms.ToArray(); }
+    private static Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct) => Uploads.ReadAsync(f, ct);
 
     public static void MapHr(this RouteGroupBuilder api)
     {
@@ -770,6 +771,7 @@ public static class HrEndpoints
             var meta = form.ContainsKey("meta")
                 ? System.Text.Json.JsonSerializer.Deserialize<DependantRequest>(form["meta"].ToString(), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
                 : null;
+            Uploads.EnsureCount(form.Files);
             var files = new List<UploadedFile>();
             foreach (var f in form.Files) files.Add(new UploadedFile(f.FileName, await ReadAsync(f, ct)));
             return (meta!, files);

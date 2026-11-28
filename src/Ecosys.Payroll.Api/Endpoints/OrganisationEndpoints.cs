@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Domain.Organisation;
@@ -84,6 +85,7 @@ public static class OrganisationEndpoints
         {
             var form = await http.ReadFormAsync(ct);
             var file = form.Files.GetFile("file") ?? throw new DomainException("Choose an image.", "VALIDATION");
+            Uploads.EnsureSize(file);
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
             var l = await svc.UploadAsync(id, kind, file.FileName, ms.ToArray(), ct);

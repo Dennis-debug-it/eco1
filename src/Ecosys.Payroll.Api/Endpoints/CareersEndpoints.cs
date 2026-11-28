@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Hr;
 using Ecosys.Payroll.Domain.Organisation;
@@ -146,5 +147,5 @@ public static class CareersEndpoints
         };
     }
 
-    private static async Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct) { using var ms = new MemoryStream(); await f.CopyToAsync(ms, ct); return ms.ToArray(); }
+    private static Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct) => Uploads.ReadAsync(f, ct);
 }
