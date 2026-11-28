@@ -38,6 +38,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - query filters handle reads
   - `SaveChangesAsync` stamps inserts and rejects cross-tenant legal-entity references
   - validate other foreign IDs from request bodies against the caller's legal entity (see `EmployeeEndpoints.ValidateReferencesAsync`)
+  - cross-organisation work turns isolation off only for a scope: `using var _ = db.SuppressTenantIsolation();` (or `using (...)` around just the lookup). `IgnoreTenantFilter` is read-only; a request that ends with isolation off fails outside production. `TenantIsolationTests` sweeps every list endpoint with two organisations.
 - **Authorisation** goes in the service or endpoint via `ITenantContext.Require(Permissions.X)`. Keep salary data behind `salary.read`.
   - Accounts with more than the Employee role are managed only with `users.manage` (tenant administrators). HR administrators manage employee-only accounts. Nobody changes their own roles.
   - Never return a credential in an API response for an account with more than employee access: reset by emailed link (`PasswordResetEndpoints.IssueLink`).
@@ -55,7 +56,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Check plan limits on the server with `SubscriptionService.EnsureCanAdd*Async` wherever records that count are created or re-activated.
   - Gate a new HR-suite module by adding its path to `SubscriptionGateMiddleware.HrSuitePaths`.
   - Read-only accounts must keep reads and exports working. Only `/auth` and `/billing` accept writes.
-  - Cross-tenant billing work belongs in `BillingService` (tenant filter off). Write its audit rows to the customer's tenant.
+  - Cross-tenant billing work belongs in `BillingService` (each public method holds a `SuppressTenantIsolation` scope). Write its audit rows to the customer's tenant.
   - Call `EntitlementCache.Invalidate` after changing a subscription in a request.
   - The operator console (`/api/platform`) never returns employee or payroll data.
 - **Payslips** carry balances captured at issue (`Payslip.NssfContributionsToDate`, `LeaveBalances`, from `PayslipFacts`) so reprints match. Never show the employer's total cost or medical premiums to employees.

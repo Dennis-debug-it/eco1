@@ -16,10 +16,10 @@ public sealed partial class DemoDataSeeder
 {
     public async Task EnsureDemoHrDataAsync(CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
-        var t = await db.Tenants.FirstOrDefaultAsync(x => x.Slug == DemoTenantSlug, ct);
-        db.IgnoreTenantFilter = false;
-        if (t is null) return;
+        Domain.Organisation.Tenant? found;
+        using (db.SuppressTenantIsolation()) found = await db.Tenants.FirstOrDefaultAsync(x => x.Slug == DemoTenantSlug, ct);
+        if (found is null) return;
+        var t = found;
         tenant.TenantId = t.Id; tenant.UserName = "seed"; tenant.IsPlatformAdministrator = true;
         var le = await db.LegalEntities.FirstAsync(ct);
         var emps = await db.Employees.Where(e => e.LegalEntityId == le.Id).ToDictionaryAsync(e => e.EmployeeNumber, ct);

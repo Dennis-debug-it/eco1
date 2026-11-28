@@ -161,7 +161,7 @@ public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<INotificationSender>();
-        db.IgnoreTenantFilter = true; // system worker processes all tenants' outboxes
+        using var isolationOff = db.SuppressTenantIsolation(); // system worker processes all tenants' outboxes
         var now = DateTimeOffset.UtcNow;
         var due = await db.NotificationMessages.Where(m => m.Status == NotificationStatus.Pending && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
             .OrderBy(m => m.CreatedAt).Take(50).ToListAsync(ct);

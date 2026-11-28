@@ -37,10 +37,8 @@ public sealed class SessionValidator(IMemoryCache cache)
         if (!Guid.TryParse(stamp, out var claimed)) return false;
         if (!cache.TryGetValue(Key(userId), out Guid? current))
         {
-            var was = db.IgnoreTenantFilter;
-            db.IgnoreTenantFilter = true;
-            try { current = await db.Users.Where(u => u.Id == userId && u.IsActive).Select(u => (Guid?)u.SecurityStamp).FirstOrDefaultAsync(ct); }
-            finally { db.IgnoreTenantFilter = was; }
+            using (db.SuppressTenantIsolation())
+                current = await db.Users.Where(u => u.Id == userId && u.IsActive).Select(u => (Guid?)u.SecurityStamp).FirstOrDefaultAsync(ct);
             cache.Set(Key(userId), current, Ttl);
         }
         return current == claimed;

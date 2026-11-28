@@ -105,7 +105,7 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<IWebhookSender>();
-        db.IgnoreTenantFilter = true; // a system worker serving every organisation
+        using var isolationOff = db.SuppressTenantIsolation(); // a system worker serving every organisation
         await FanOutAsync(db, ct);
         var sent = await SendDueAsync(db, sender, ct);
         await db.IdempotencyRecords.IgnoreQueryFilters().Where(r => r.ExpiresAt < DateTimeOffset.UtcNow).ExecuteDeleteAsync(ct);

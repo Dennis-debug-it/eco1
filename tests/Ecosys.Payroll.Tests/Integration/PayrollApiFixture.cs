@@ -99,7 +99,7 @@ public class PayrollApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         var ctx = scope.ServiceProvider.GetRequiredService<TenantContext>();
         ctx.TenantId = tenantId; ctx.IsPlatformAdministrator = true; ctx.UserName = "test";
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
-        if (tenantId is null) db.IgnoreTenantFilter = true;
+        using var isolationOff = tenantId is null ? db.SuppressTenantIsolation() : null;
         return await work(db);
     }
 

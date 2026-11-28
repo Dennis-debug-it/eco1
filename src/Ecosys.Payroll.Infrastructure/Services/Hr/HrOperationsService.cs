@@ -218,7 +218,7 @@ public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServ
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var targets = new[] { today.AddDays(30), today.AddDays(7) };
         var messages = new List<NotificationMessage>();
         void Add(Guid tenantId, string? email, string name, string subject, string body, string type, Guid id)

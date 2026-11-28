@@ -39,9 +39,11 @@ public sealed class TenantProvisioner(PayrollDbContext db, TenantContext tenant,
         var email = r.AdminEmail.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(r.OrganisationName) || string.IsNullOrWhiteSpace(r.AdminName)) throw new DomainException("Enter the organisation's name and the administrator's name.", "VALIDATION");
         if (!email.Contains('@')) throw new DomainException("Enter the administrator's email address.", "VALIDATION");
-        db.IgnoreTenantFilter = true;
-        if (await db.Tenants.AnyAsync(t => t.Slug == slug, ct)) throw new DomainException($"An organisation with the sign-in code '{slug}' already exists.", "DUPLICATE");
-        db.IgnoreTenantFilter = false;
+        using (db.SuppressTenantIsolation())
+            if (await db.Tenants.AnyAsync(t => t.Slug == slug, ct)) throw new DomainException($"An organisation with the sign-in code '{slug}' already exists.", "DUPLICATE");
+        // The new organisation's rows are stamped and checked like any other, even when the operator console (which works
+        // across organisations) is the caller.
+        using var isolated = db.EnforceTenantIsolation();
 
         var t = new Tenant { Name = r.OrganisationName.Trim(), Slug = slug };
         db.Tenants.Add(t);
@@ -140,7 +142,7 @@ public sealed class PlatformAdminProvisioner(PayrollDbContext db, TenantContext 
     {
         email = email.Trim().ToLowerInvariant();
         if (!email.Contains('@') || string.IsNullOrWhiteSpace(name)) throw new DomainException("Give an email address and a name.", "VALIDATION");
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var t = await db.Tenants.FirstOrDefaultAsync(x => x.Slug == PlatformSlug, ct);
         if (t is null) { t = new Tenant { Name = "Platform operations", Slug = PlatformSlug }; db.Tenants.Add(t); }
         if (await db.Users.AnyAsync(u => u.TenantId == t.Id && u.Email == email, ct)) throw new DomainException($"{email} is already a platform administrator.", "DUPLICATE");

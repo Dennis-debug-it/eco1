@@ -27,7 +27,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     /// <summary>Starts a trial for a newly created tenant. The caller saves.</summary>
     public async Task<Subscription> StartTrialAsync(Guid tenantId, string? planCode, string billingName, string billingEmail, DateOnly today, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var code = string.IsNullOrWhiteSpace(planCode) ? _options.DefaultPlan : planCode.Trim().ToLowerInvariant();
         var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == code && p.IsActive && p.IsPublic, ct) ?? throw new DomainException($"There is no plan '{planCode}'.", "VALIDATION");
         var sub = new Subscription
@@ -44,7 +44,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     /// <summary>Idempotent: safe to run many times a day and to catch up after downtime.</summary>
     public async Task<BillingCycleResult> RunCycleAsync(DateOnly today, CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         int converted = 0, expired = 0, issued = 0, pastDue = 0, suspended = 0, cancelled = 0, reminders = 0;
         var plans = await db.Plans.IgnoreQueryFilters().ToDictionaryAsync(p => p.Id, ct);
         var subs = await db.Subscriptions.Where(s => s.Status != SubscriptionStatus.Cancelled).ToListAsync(ct);
@@ -155,7 +155,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<SubscriptionInvoice> RecordPaymentAsync(Guid invoiceId, decimal amount, BillingPaymentMethod method, string reference, DateTimeOffset? receivedAt, string? notes, DateOnly today, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), invoiceId);
         if (inv.Status != InvoiceStatus.Open) throw new InvalidStateException($"Invoice {inv.Number} is {inv.Status.ToString().ToLowerInvariant()}.");
         if (amount <= 0) throw new DomainException("Enter the amount received.", "VALIDATION");
@@ -179,7 +179,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<SubscriptionInvoice> VoidInvoiceAsync(Guid invoiceId, string reason, DateOnly today, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), invoiceId);
         if (inv.Status != InvoiceStatus.Open) throw new InvalidStateException($"Only open invoices can be voided; {inv.Number} is {inv.Status}.");
         if (inv.AmountPaid > 0) throw new InvalidStateException("Payments have been recorded against this invoice. Refund them before voiding.");
@@ -213,6 +213,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<Subscription> ExtendTrialAsync(Guid tenantId, DateOnly until, DateOnly today, CancellationToken ct)
     {
+        using var isolationOff = db.SuppressTenantIsolation();
         var sub = await RequireAsync(tenantId, ct);
         if (until <= today) throw new DomainException("Choose a date after today.", "VALIDATION");
         // A trial, or an account made read-only during its trial (trial ended, suspended by the operator, cancelled).
@@ -229,6 +230,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<Subscription> SuspendAsync(Guid tenantId, string reason, CancellationToken ct)
     {
+        using var isolationOff = db.SuppressTenantIsolation();
         var sub = await RequireAsync(tenantId, ct);
         if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("Give a reason for suspending the account.", "VALIDATION");
         if (sub.IsReadOnly) throw new InvalidStateException("The account is already read-only.");
@@ -241,6 +243,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<Subscription> ReactivateAsync(Guid tenantId, DateOnly today, CancellationToken ct)
     {
+        using var isolationOff = db.SuppressTenantIsolation();
         var sub = await RequireAsync(tenantId, ct);
         if (!sub.IsReadOnly && sub.Status != SubscriptionStatus.PastDue) throw new InvalidStateException("The account is already active.");
         var before = sub.Status;
@@ -264,6 +267,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     public async Task<Subscription> AssignPlanAsync(Guid tenantId, string planCode, CancellationToken ct)
     {
+        using var isolationOff = db.SuppressTenantIsolation();
         var sub = await RequireAsync(tenantId, ct);
         var from = await db.Plans.IgnoreQueryFilters().Where(p => p.Id == sub.PlanId).Select(p => p.Code).FirstAsync(ct);
         await subscriptions.ApplyPlanAsync(sub, planCode, operatorAssigned: true, ct);
@@ -275,7 +279,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     /// <summary>Puts an operator-managed tenant (no subscription yet) onto a plan, active from today.</summary>
     public async Task<Subscription> StartSubscriptionAsync(Guid tenantId, string planCode, DateOnly today, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         if (await db.Subscriptions.AnyAsync(s => s.TenantId == tenantId, ct)) throw new InvalidStateException("The organisation already has a subscription.");
         if (!await db.Tenants.AnyAsync(t => t.Id == tenantId, ct)) throw new NotFoundException("Tenant", tenantId);
         var sub = new Subscription { TenantId = tenantId, Status = SubscriptionStatus.Active, ActivatedAt = DateTimeOffset.UtcNow, CurrentPeriodStart = today, CurrentPeriodEnd = today.AddMonths(1).AddDays(-1) };
@@ -288,7 +292,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 
     private async Task<Subscription> RequireAsync(Guid tenantId, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        // Callers hold a SuppressTenantIsolation scope.
         return await db.Subscriptions.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct)
                ?? throw new DomainException("This organisation is operator-managed and has no subscription. Start one first.", "NOT_FOUND");
     }

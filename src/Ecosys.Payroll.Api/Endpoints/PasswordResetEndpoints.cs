@@ -41,7 +41,7 @@ public static class PasswordResetEndpoints
             var email = (req.Email ?? "").Trim().ToLowerInvariant();
             var slug = (req.Organisation ?? "").Trim().ToLowerInvariant();
             if (!email.Contains('@')) return Results.NoContent();
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var now = DateTimeOffset.UtcNow;
             var accounts = await db.Users
                 .Where(u => u.Email == email && u.IsActive && u.PasswordHash != null)
@@ -133,10 +133,13 @@ public static class PasswordResetEndpoints
     private static async Task<(User? User, Tenant? Tenant)> FindAsync(PayrollDbContext db, string? token, DateTimeOffset now, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(token)) return (null, null);
-        db.IgnoreTenantFilter = true;
         var hash = SignupEndpoints.Hash(token);
-        var user = await db.Users.FirstOrDefaultAsync(u => u.PasswordResetTokenHash == hash, ct);
-        var tenant = user is null ? null : await db.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId, ct);
+        User? user; Tenant? tenant;
+        using (db.SuppressTenantIsolation())
+        {
+            user = await db.Users.FirstOrDefaultAsync(u => u.PasswordResetTokenHash == hash, ct);
+            tenant = user is null ? null : await db.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId, ct);
+        }
         return user is null || tenant is null || !user.IsActive || !tenant.IsActive || user.PasswordResetExpiresAt is not { } exp || exp < now ? (null, null) : (user, tenant);
     }
 

@@ -23,7 +23,7 @@ public sealed partial class DemoDataSeeder(PayrollDbContext db, TenantContext te
 
     public async Task SeedPlatformRulesAsync(CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var existingRecords = await db.StatutoryRuleVersions.IgnoreQueryFilters().Where(r => r.TenantId == null).ToDictionaryAsync(r => r.Id, ct);
         var existing = existingRecords.Keys.ToHashSet();
         // Vendor-maintained platform versions: when a successor is shipped, the predecessor's end date and
@@ -46,18 +46,16 @@ public sealed partial class DemoDataSeeder(PayrollDbContext db, TenantContext te
             db.StatutoryRuleVersions.Add(rec);
         }
         await db.SaveChangesAsync(ct);
-        db.IgnoreTenantFilter = false;
     }
 
     /// <summary>Adds platform bank-directory rows that are missing. Existing rows are left alone so a correction made in the app sticks.</summary>
     public async Task SeedPlatformBanksAsync(CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var existing = (await db.BankDirectoryBanks.IgnoreQueryFilters().Where(b => b.TenantId == null).Select(b => b.Code).ToListAsync(ct)).ToHashSet();
         foreach (var (code, name) in KenyaBanks.All.Where(b => !existing.Contains(b.Code)))
             db.BankDirectoryBanks.Add(new BankDirectoryBank { Code = code, Name = name });
         await db.SaveChangesAsync(ct);
-        db.IgnoreTenantFilter = false;
     }
 
     public const string DemoOperatorEmail = "ops@platform.ecosys";
@@ -69,8 +67,7 @@ public sealed partial class DemoDataSeeder(PayrollDbContext db, TenantContext te
     /// </summary>
     public async Task<bool> SeedDemoOperatorAsync(CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
-        try
+        using var isolationOff = db.SuppressTenantIsolation();
         {
             var t = await db.Tenants.FirstOrDefaultAsync(x => x.Slug == PlatformAdminProvisioner.PlatformSlug, ct);
             if (t is not null && await db.Users.AnyAsync(u => u.TenantId == t.Id && u.Email == DemoOperatorEmail, ct)) return false;
@@ -80,13 +77,12 @@ public sealed partial class DemoDataSeeder(PayrollDbContext db, TenantContext te
             await db.SaveChangesAsync(ct);
             return true;
         }
-        finally { db.IgnoreTenantFilter = false; }
     }
 
     public async Task<bool> SeedDemoTenantAsync(CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
-        if (await db.Tenants.AnyAsync(t => t.Slug == DemoTenantSlug, ct)) { db.IgnoreTenantFilter = false; return false; }
+        using var isolationOff = db.SuppressTenantIsolation();
+        if (await db.Tenants.AnyAsync(t => t.Slug == DemoTenantSlug, ct)) return false;
 
         var t = new Tenant { Name = "Savanna Logistics Group", Slug = DemoTenantSlug };
         db.Tenants.Add(t);
@@ -242,7 +238,6 @@ public sealed partial class DemoDataSeeder(PayrollDbContext db, TenantContext te
         foreach (var e in employees) e.UserId = db.ChangeTracker.Entries<User>().FirstOrDefault(u => u.Entity.EmployeeId == e.Id)?.Entity.Id;
 
         await db.SaveChangesAsync(ct);
-        db.IgnoreTenantFilter = false;
         return true;
     }
 }

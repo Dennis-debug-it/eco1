@@ -53,9 +53,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
     public async Task<Entitlements> GetEntitlementsAsync(Guid tenantId, CancellationToken ct = default)
     {
         if (!_options.Enabled) return Entitlements.Unrestricted;
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        using (db.SuppressTenantIsolation())
         {
             var row = await db.Subscriptions.Where(s => s.TenantId == tenantId)
                 .Join(db.Plans.IgnoreQueryFilters(), s => s.PlanId, p => p.Id, (s, p) => new { s, p }).AsNoTracking().FirstOrDefaultAsync(ct);
@@ -63,7 +61,6 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
             return new Entitlements(false, row.s.Status, row.p.Code, row.p.Name, row.p.Features, row.p.MaxEmployees, row.p.MaxLegalEntities,
                 row.s.TrialEndsOn, row.s.ActivatedAt is not null, row.s.CancelAtPeriodEnd, row.s.SuspensionReason);
         }
-        finally { db.IgnoreTenantFilter = was; }
     }
 
     public Task<int> HeadcountAsync(CancellationToken ct = default) => db.Employees.CountAsync(e => CountedStatuses.Contains(e.Status), ct);
@@ -149,9 +146,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         var code = planCode.Trim().ToLowerInvariant();
         var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == code && p.IsActive, ct) ?? throw new DomainException($"There is no plan '{planCode}'.", "VALIDATION");
         if (!plan.IsPublic && !operatorAssigned) throw new DomainException($"The {plan.Name} plan is arranged with our sales team.", "VALIDATION");
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        using (db.SuppressTenantIsolation())
         {
             var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && CountedStatuses.Contains(e.Status), ct);
             var entities = await db.LegalEntities.CountAsync(e => e.TenantId == sub.TenantId, ct);
@@ -160,7 +155,6 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
             if (plan.MaxLegalEntities is { } maxL && entities > maxL)
                 throw new PlanLimitException($"The {plan.Name} plan covers {maxL} {(maxL == 1 ? "company" : "companies")} and you have {entities}.");
         }
-        finally { db.IgnoreTenantFilter = was; }
         sub.PlanId = plan.Id;
     }
 

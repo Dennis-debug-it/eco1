@@ -105,6 +105,17 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+// Every request must end with tenant isolation back on. SuppressTenantIsolation scopes make that structural; this catches a
+// scope that was never disposed. Outside production the request fails so a test finds it; in production it is logged.
+app.Use(async (http, next) =>
+{
+    await next(http);
+    if (http.RequestServices.GetService<PayrollDbContext>() is { IgnoreTenantFilter: true })
+    {
+        app.Logger.LogCritical("Tenant isolation was still suppressed at the end of {Method} {Path}.", http.Request.Method, http.Request.Path);
+        if (!app.Environment.IsProduction()) throw new InvalidOperationException($"Tenant isolation was left suppressed by {http.Request.Method} {http.Request.Path}.");
+    }
+});
 if (app.Configuration.GetValue("Payroll:BehindProxy", false)) app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing")) app.UseHsts();
@@ -125,7 +136,7 @@ app.MapGet("/health/ready", async (PayrollDbContext db, CancellationToken ct) =>
 {
     try
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var stuck = await db.NotificationMessages.CountAsync(m => m.Status == Ecosys.Payroll.Domain.Payroll.NotificationStatus.Failed && m.CreatedAt > DateTimeOffset.UtcNow.AddDays(-1), ct);
         return Results.Ok(new { status = "ready", database = "ok", failedNotifications24h = stuck });
     }

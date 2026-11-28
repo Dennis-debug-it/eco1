@@ -105,10 +105,9 @@ public static class CareersEndpoints
     /// <summary>Scopes the request to the tenant, so query filters and stamping work as for a signed-in user.</summary>
     private static async Task<Tenant?> ResolveAsync(string slug, PayrollDbContext db, TenantContext ctx, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
         Tenant? tenant;
-        try { tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Slug == slug.ToLowerInvariant() && t.IsActive, ct); }
-        finally { db.IgnoreTenantFilter = false; }
+        using (db.SuppressTenantIsolation())
+            tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Slug == slug.ToLowerInvariant() && t.IsActive, ct);
         if (tenant is null) return null;
         ctx.TenantId = tenant.Id;
         ctx.UserName = Source;

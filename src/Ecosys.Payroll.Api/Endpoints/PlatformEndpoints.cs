@@ -33,7 +33,7 @@ public static partial class PlatformEndpoints
         {
             var ctx = c.HttpContext.RequestServices.GetRequiredService<ITenantContext>();
             if (!ctx.IsPlatformAdministrator) throw new ForbiddenException("Platform administrators only.");
-            c.HttpContext.RequestServices.GetRequiredService<PayrollDbContext>().IgnoreTenantFilter = true;
+            using var isolationOff = c.HttpContext.RequestServices.GetRequiredService<PayrollDbContext>().SuppressTenantIsolation();
             return await next(c);
         });
 
@@ -122,7 +122,6 @@ public static partial class PlatformEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var r = await provisioner.ProvisionAsync(new TenantProvisionRequest(req.OrganisationName, req.Slug, string.IsNullOrWhiteSpace(req.LegalEntityName) ? req.OrganisationName : req.LegalEntityName,
                 req.KraPin, req.AdminEmail, req.AdminName), ct);
-            db.IgnoreTenantFilter = true;
             if (!string.IsNullOrWhiteSpace(req.PlanCode))
             {
                 if (req.Trial) { await billing.StartTrialAsync(r.TenantId, req.PlanCode, req.OrganisationName.Trim(), r.AdminEmail, BusinessClock.Today(), ct); await db.SaveChangesAsync(ct); }

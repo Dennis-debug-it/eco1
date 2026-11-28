@@ -75,8 +75,29 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
 
     public DbSet<User> Users => Set<User>();
 
-    /// <summary>Tenant filter is bypassed only for platform administration (never for payroll data access).</summary>
-    public bool IgnoreTenantFilter { get; set; }
+    private int _isolationSuppressed;
+
+    /// <summary>
+    /// True inside <see cref="SuppressTenantIsolation"/>: queries see every organisation, and SaveChanges neither stamps nor
+    /// checks tenant ids. Read-only, so isolation can only be turned off for a scope that ends.
+    /// </summary>
+    public bool IgnoreTenantFilter => _isolationSuppressed > 0;
+
+    /// <summary>
+    /// Turns tenant isolation off until the returned scope is disposed: <c>using var _ = db.SuppressTenantIsolation();</c>.
+    /// Only for system work that spans organisations (sign-in lookups, billing, background dispatch, platform administration),
+    /// never for payroll data access. Scopes nest.
+    /// </summary>
+    public IDisposable SuppressTenantIsolation() { var was = _isolationSuppressed++; return new IsolationScope(this, was); }
+
+    /// <summary>Turns isolation back on inside a suppressed scope (provisioning a tenant from the operator console) until disposed.</summary>
+    public IDisposable EnforceTenantIsolation() { var was = _isolationSuppressed; _isolationSuppressed = 0; return new IsolationScope(this, was); }
+
+    private sealed class IsolationScope(PayrollDbContext db, int restoreTo) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose() { if (_disposed) return; _disposed = true; db._isolationSuppressed = restoreTo; }
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
