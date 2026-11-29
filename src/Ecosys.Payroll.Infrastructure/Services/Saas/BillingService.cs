@@ -373,7 +373,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
 }
 
 /// <summary>Runs the billing cycle every few hours when SaaS mode is on.</summary>
-public sealed class BillingJob(IServiceScopeFactory scopes, ILogger<BillingJob> log) : BackgroundService
+public sealed class BillingJob(IServiceScopeFactory scopes, ILogger<BillingJob> log, JobMonitor monitor) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -382,11 +382,15 @@ public sealed class BillingJob(IServiceScopeFactory scopes, ILogger<BillingJob> 
         {
             try
             {
-                using var scope = scopes.CreateScope();
-                var ctx = scope.ServiceProvider.GetRequiredService<TenantContext>();
-                ctx.UserName = "billing"; ctx.IsSystem = true;
-                var r = await scope.ServiceProvider.GetRequiredService<BillingService>().RunCycleAsync(BusinessClock.Today(), stoppingToken);
-                if (r != new BillingCycleResult(0, 0, 0, 0, 0, 0, 0)) log.LogInformation("Billing cycle: {Result}", r);
+                await monitor.RunAsync(JobMonitor.Billing, async () =>
+                {
+                    using var scope = scopes.CreateScope();
+                    var ctx = scope.ServiceProvider.GetRequiredService<TenantContext>();
+                    ctx.UserName = "billing"; ctx.IsSystem = true;
+                    var r = await scope.ServiceProvider.GetRequiredService<BillingService>().RunCycleAsync(BusinessClock.Today(), stoppingToken);
+                    if (r != new BillingCycleResult(0, 0, 0, 0, 0, 0, 0)) log.LogInformation("Billing cycle: {Result}", r);
+                    return r.ToString();
+                });
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Billing cycle failed"); }
             try { await Task.Delay(TimeSpan.FromHours(6), stoppingToken); } catch (OperationCanceledException) { break; }

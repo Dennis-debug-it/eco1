@@ -90,6 +90,8 @@ Take an extra backup before an upgrade, or at any other time:
 docker compose run --rm -e RUN_ONCE=1 backup
 ```
 
+After each backup the service writes `status.json` (time, file, size, whether it is encrypted) into the backup folder, or `last-failure` if it failed. The app reads that folder read-only (`Backup__StatusDirectory`), and Platform → System monitoring shows the last backup. It warns when none has succeeded for 26 hours, the last one failed, or backups aren't encrypted. On a server where the app can't see the backup folder, that card says so; check the backup logs instead.
+
 ## 5. Restore (and the monthly restore test)
 
 Test a restore every month into a scratch database. An untested backup isn't a backup.
@@ -128,6 +130,8 @@ Don't upgrade between payroll approval and payment. Upgrade after the run is fin
 ## 7. Monitoring and incidents
 
 - **Uptime.** Point an uptime monitor at `https://<domain>/health/ready`. It returns 503 if the database is unreachable, and it reports failed notifications from the last 24 hours.
+- **Operator console.** Platform → System monitoring shows database response and size, request times and server errors for the last 15 minutes, each background job's last success or failure, delivery queues, stored files and the last backup. A platform administrator can pause a misbehaving job there (every server stops it within 15 seconds) and resume it later.
+- **Maintenance.** Platform → Platform configuration → Maintenance mode pauses every customer change while keeping sign-in, reading and exports working. Use it for upgrades that change data, and switch it off afterwards.
 - **Logs.** Logs go to stdout in JSON (Caddy) and in console format (the app). Read them with `docker compose logs --since 1h payroll`. Keep them for at least 90 days if you ship them elsewhere. They contain no salary figures, and sensitive identifiers are masked.
 - **Audit trail.** Use Reports & audit in the app. It covers sign-ins, failed sign-ins, lockouts, every payroll action, exports and personal-data access.
 - **Personal data breach.** Record it at once under Administration → Data protection → Breach register. The Data Commissioner must be notified within 72 hours of becoming aware, if the breach puts people at risk (DPA s.43). The register shows the deadline and won't close the breach until both notification decisions are recorded.
@@ -185,17 +189,32 @@ The billing cycle runs every 6 hours. **Run billing now** in the console runs it
 
 Payments are recorded by hand: M-Pesa or bank reconciliation is not automated yet. Check the Invoices tab (Unpaid) against your statements each week.
 
+### Operator roles
+
+Operators sign in to the `platform` organisation. There are three roles, and the API enforces them:
+
+- **Platform administrator.** Everything below, plus prices, platform configuration, security & audit, and other operators' accounts.
+- **Platform operations.** Organisations (create, edit, add an administrator, block sign-in, archive) and system monitoring. No revenue, invoices or prices.
+- **Platform finance.** Subscriptions, trials, invoices, payments, receipts, entitlements and payment terms. No account administration.
+
+No operator role holds any permission inside a customer organisation, so operators can't open employee or payroll records. Invite operators under Platform → Operator accounts.
+
 ### Operator actions
 
-From Customers → Manage:
+From Organisations → (organisation):
 - **Change plan** (any plan, including private ones). The customer's usage must fit the new limits.
 - **Extend trial.** Also reopens an account that was made read-only during its trial (trial ended, suspended by you, or cancelled by the customer), with the new end date.
 - **Make read-only.** For problems outside the normal cycle. Only you can lift this.
 - **Reopen trial / Reactivate.** An account made read-only during its free trial goes back to that trial with its original end date ("Reopen trial"); billing starts only if the customer adds billing details before then. Once that date has passed there is no trial to return to, so use Extend trial instead. A paying account goes back to active ("Reactivate").
-- **Block sign-in.** The hard stop for abuse or a legal hold: nobody in the organisation can sign in.
-- **New customer.** Same as `provision-tenant`, optionally on a plan with or without a trial.
+- **Block sign-in.** The hard stop for abuse or a legal hold: everyone in the organisation is signed out and nobody can sign in.
+- **Add administrator.** For a customer locked out of their own account. The new administrator gets an email link to choose a password; you never see one. The organisation's other administrators are told who was added and why.
+- **Entitlements.** Switch a single module on or off for this organisation, optionally until a date, and agree employee, company or staff-account limits that replace the plan's.
+- **Payment terms.** Days of grace after an invoice falls due, in place of the platform default.
+- **Cancel subscription.** A trial ends at once; a paid subscription runs to the end of its period (or ends now, if you choose).
+- **Archive / Restore.** For an organisation that has left: cancelled or lapsed, nothing owed. Sign-in is blocked and nothing is deleted.
+- **New organisation.** Same as `provision-tenant`, optionally on a plan with or without a trial.
 
-Organisations created before SaaS mode, or without a plan, are **managed**: never billed or restricted. Put one on a plan with Customers → Manage → Start subscription.
+Organisations created before SaaS mode, or without a plan, are **managed**: never billed or restricted. Put one on a plan from its page with Start subscription.
 
 Every operator and billing action is written to the customer's own audit log, so they can see what was done to their account. The console shows account and billing data only. It never shows employee or payroll records.
 

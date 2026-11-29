@@ -7537,6 +7537,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("maintenance_since");
 
+                    b.PrimitiveCollection<string>("PausedJobs")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("paused_jobs");
+
                     b.Property<string>("PaymentInstructions")
                         .HasColumnType("text")
                         .HasColumnName("payment_instructions");

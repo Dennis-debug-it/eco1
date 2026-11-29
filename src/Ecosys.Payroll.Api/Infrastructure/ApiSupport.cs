@@ -142,7 +142,7 @@ public sealed class TokenService(IConfiguration config)
 }
 
 /// <summary>Maps domain exceptions to RFC 7807 problem responses without leaking internals.</summary>
-public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log) : IExceptionHandler
+public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log, Ecosys.Payroll.Infrastructure.Services.RequestMetrics metrics) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext http, Exception ex, CancellationToken ct)
     {
@@ -157,7 +157,7 @@ public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log) 
             BadHttpRequestException => (StatusCodes.Status400BadRequest, "Bad request", "BAD_REQUEST"),
             _ => (0, "", ""),
         };
-        if (status == 0) { log.LogError(ex, "Unhandled exception"); return false; }
+        if (status == 0) { log.LogError(ex, "Unhandled exception"); metrics.RecordError(http.Request.Method, http.Request.Path, ex); return false; }
         http.Response.StatusCode = status;
         await http.Response.WriteAsJsonAsync(new { type = $"https://ecosys.example/problems/{code.ToLowerInvariant()}", title, status, detail = ex.Message, code }, ct);
         return true;
@@ -169,4 +169,16 @@ public sealed record Page<T>(IReadOnlyList<T> Items, int Total, int Offset, int 
 public static class Paging
 {
     public static (int Offset, int Limit) Normalise(int? offset, int? limit) => (Math.Max(0, offset ?? 0), Math.Clamp(limit ?? 50, 1, 500));
+}
+
+/// <summary>Times every API request for the operator console's response-time and error-rate figures.</summary>
+public sealed class RequestMetricsMiddleware(RequestDelegate next, Ecosys.Payroll.Infrastructure.Services.RequestMetrics metrics)
+{
+    public async Task InvokeAsync(HttpContext http)
+    {
+        if (!http.Request.Path.StartsWithSegments("/api")) { await next(http); return; }
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { await next(http); }
+        finally { metrics.Record(System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, http.Response.StatusCode); }
+    }
 }

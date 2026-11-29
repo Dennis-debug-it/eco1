@@ -143,14 +143,14 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
 }
 
 /// <summary>Background dispatcher for the notification outbox with exponential back-off (max 6 attempts).</summary>
-public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<NotificationDispatcher> log, IConfiguration config) : BackgroundService
+public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<NotificationDispatcher> log, IConfiguration config, JobMonitor monitor) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var interval = TimeSpan.FromSeconds(config.GetValue("Notifications:PollSeconds", 10));
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await DispatchOnceAsync(stoppingToken); }
+            try { await monitor.RunAsync(JobMonitor.Notifications, async () => $"{await DispatchOnceAsync(stoppingToken)} sent or retried"); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Notification dispatch failed"); }
             try { await Task.Delay(interval, stoppingToken); } catch (OperationCanceledException) { break; }
         }

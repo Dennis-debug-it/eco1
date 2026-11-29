@@ -47,7 +47,7 @@ function Dashboard({ o }: { o: Overview }) {
           {a.readOnly > 0 && <p className="small muted">{a.readOnly} paid accounts are read-only (suspended or cancelled).</p>}
         </div>
         {o.health && <div className="card">
-          <h3>System health</h3>
+          <h3>System health <Link to="/operator/monitoring" className="small" style={{ fontWeight: 'normal' }}>Details</Link></h3>
           <dl className="kv">
             <dt>Database</dt><dd><Badge status="Active">Answering</Badge></dd>
             <dt>Notifications waiting</dt><dd>{fmt.int(o.health.notificationsPending)}</dd>

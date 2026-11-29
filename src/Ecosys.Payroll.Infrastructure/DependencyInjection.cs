@@ -92,6 +92,8 @@ public static class DependencyInjection
         var saas = Services.Saas.SaasOptions.From(config);
         // The settings in force: configuration plus the operator's console changes, read per request.
         services.AddSingleton<Services.Saas.PlatformSettingsService>();
+        services.AddSingleton<JobMonitor>();
+        services.AddSingleton<RequestMetrics>();
         services.AddScoped(sp => sp.GetRequiredService<Services.Saas.PlatformSettingsService>().Current());
         if (saas.Enabled && config.GetValue("Saas:BillingJobEnabled", true)) services.AddHostedService<Services.Saas.BillingJob>();
         services.AddSingleton<Services.Hr.HrReminderJob>();

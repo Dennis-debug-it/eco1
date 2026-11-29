@@ -265,6 +265,7 @@ public static partial class PlatformEndpoints
         g.MapUsers();
         g.MapSettings();
         g.MapSecurity();
+        g.MapMonitoring();
         g.MapOperatorAccounts();
     }
 

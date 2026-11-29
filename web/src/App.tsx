@@ -39,6 +39,7 @@ import OperatorsPage from './pages/operator/Operators'
 import UsersLicencesPage from './pages/operator/UsersLicences'
 import ConfigurationPage from './pages/operator/Configuration'
 import SecurityAuditPage from './pages/operator/SecurityAudit'
+import MonitoringPage from './pages/operator/Monitoring'
 import { roleLabel } from './pages/operator/shared'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
@@ -98,6 +99,7 @@ export default function App() {
     { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
     { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
+    { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
     { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
     { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
@@ -171,6 +173,7 @@ export default function App() {
           <Route path="/operator/users" element={<UsersLicencesPage />} />
           <Route path="/operator/configuration" element={<ConfigurationPage />} />
           <Route path="/operator/security" element={<SecurityAuditPage />} />
+          <Route path="/operator/monitoring" element={<MonitoringPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />

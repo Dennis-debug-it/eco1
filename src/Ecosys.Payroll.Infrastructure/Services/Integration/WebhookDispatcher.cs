@@ -79,7 +79,7 @@ public sealed class HttpWebhookSender : IWebhookSender, IDisposable
 /// Turns saved events into deliveries for every webhook listening, then sends what is due. A failed delivery is
 /// retried over about eleven hours; an endpoint whose deliveries keep failing is switched off and administrators are told.
 /// </summary>
-public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<WebhookDispatcher> log, IConfiguration config) : BackgroundService
+public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<WebhookDispatcher> log, IConfiguration config, JobMonitor monitor) : BackgroundService
 {
     /// <summary>Wait before each retry: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h. Eight attempts in all.</summary>
     public static readonly TimeSpan[] Backoff =
@@ -93,7 +93,7 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
         var interval = TimeSpan.FromSeconds(config.GetValue("Integrations:PollSeconds", 5));
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await DispatchOnceAsync(stoppingToken); }
+            try { await monitor.RunAsync(JobMonitor.Webhooks, async () => $"{await DispatchOnceAsync(stoppingToken)} deliveries attempted"); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Webhook dispatch failed"); }
             try { await Task.Delay(interval, stoppingToken); } catch (OperationCanceledException) { break; }
         }

@@ -107,6 +107,7 @@ var app = builder.Build();
 
 if (app.Configuration.GetValue("Payroll:BehindProxy", false)) app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<RequestMetricsMiddleware>();
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing")) app.UseHsts();
 app.UseExceptionHandler();
 app.UseStatusCodePages();

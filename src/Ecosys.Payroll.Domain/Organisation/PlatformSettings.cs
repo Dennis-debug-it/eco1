@@ -28,4 +28,7 @@ public class PlatformSettings : Entity
     public string? MaintenanceMessage { get; set; }
     public DateTimeOffset? MaintenanceSince { get; set; }
     public string? MaintenanceBy { get; set; }
+
+    /// <summary>Background jobs the operator has paused (see JobMonitor). Null or empty: all run.</summary>
+    public List<string>? PausedJobs { get; set; }
 }

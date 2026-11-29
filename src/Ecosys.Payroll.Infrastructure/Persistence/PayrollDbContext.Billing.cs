@@ -43,7 +43,11 @@ public partial class PayrollDbContext
         });
         TenantEntity<TenantFeatureOverride>(b, e => e.HasIndex(x => new { x.TenantId, x.Feature }).IsUnique());
         // Platform-level, one row: not a tenant's record.
-        b.Entity<Domain.Organisation.PlatformSettings>(e => e.HasQueryFilter(x => !x.IsDeleted));
+        b.Entity<Domain.Organisation.PlatformSettings>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.Property(x => x.PausedJobs).HasColumnType("jsonb");
+        });
         TenantEntity<SubscriptionPayment>(b, e =>
         {
             e.HasIndex(x => x.InvoiceId);

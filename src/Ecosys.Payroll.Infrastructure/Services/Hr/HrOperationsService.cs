@@ -201,13 +201,13 @@ public sealed class HrOperationsService(PayrollDbContext db, ITenantContext tena
 }
 
 /// <summary>Daily HR reminders (certificate, document and contract expiry; probation end) through the notification outbox.</summary>
-public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger<HrReminderJob> log) : Microsoft.Extensions.Hosting.BackgroundService
+public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory scopes, Microsoft.Extensions.Logging.ILogger<HrReminderJob> log, JobMonitor monitor) : Microsoft.Extensions.Hosting.BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await RunOnceAsync(BusinessClock.Today(), stoppingToken); }
+            try { await monitor.RunAsync(JobMonitor.HrReminders, async () => $"{await RunOnceAsync(BusinessClock.Today(), stoppingToken)} reminders queued"); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "HR reminder job failed"); }
             try { await Task.Delay(TimeSpan.FromHours(24), stoppingToken); } catch (OperationCanceledException) { break; }
         }

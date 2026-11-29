@@ -55,7 +55,11 @@ services:
       Saas__SellerAddress: ${SAAS_SELLER_ADDRESS:-}
       Saas__SupportEmail: ${SAAS_SUPPORT_EMAIL:-}
       Saas__PaymentInstructions: ${SAAS_PAYMENT_INSTRUCTIONS:-}
+      # The backup service's status file, shown under System monitoring. Read-only: the app never touches backups.
+      Backup__StatusDirectory: /backups
       TZ: Africa/Nairobi
+    volumes:
+      - ${BACKUP_PATH:-./backups}:/backups:ro
 
   backup:
     build:

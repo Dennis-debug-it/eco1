@@ -32,6 +32,8 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
         return r is { MaintenanceMode: true } ? new MaintenanceState(true, r.MaintenanceMessage, r.MaintenanceSince) : new MaintenanceState(false, null, null);
     }
 
+    public IReadOnlySet<string> PausedJobs() => Row()?.PausedJobs?.ToHashSet() ?? [];
+
     /// <summary>Call after saving a change, so this instance applies it at once.</summary>
     public void Invalidate() { lock (_gate) _cache = null; }
 
