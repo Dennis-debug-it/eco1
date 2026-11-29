@@ -6,6 +6,7 @@ import { useLegalEntities } from '../lib/lookups'
 import type { AuditLog, Page, RunListItem } from '../lib/types'
 import { Badge, Empty, ErrorBox, Loading, PageHead, Tabs } from '../components/ui'
 import JournalExport from '../components/JournalExport'
+import { SegregationReport } from '../components/SegregationReport'
 
 type Tab = 'statutory' | 'register' | 'variance' | 'annual' | 'journals' | 'audit'
 const statutoryCodes = [['KE.PAYE', 'PAYE (P10)'], ['KE.NSSF', 'NSSF'], ['KE.SHIF', 'SHIF'], ['KE.AHL', 'Housing Levy'], ['KE.NITA', 'NITA']]
@@ -85,6 +86,7 @@ function Audit() {
   return (
     <>
     <AuditIntegrityCard />
+    <SegregationReport />
     <div className="card">
       <div className="toolbar"><input placeholder="Filter by action prefix, e.g. payroll.run" value={action} onChange={e => { setAction(e.target.value); setOffset(0) }} aria-label="Action filter" /><span style={{ flex: 1 }} /><Exports url={`/api/payroll/reports/audit?${action ? `action=${encodeURIComponent(action)}` : ''}`} /></div>
       <ErrorBox error={q.error} />

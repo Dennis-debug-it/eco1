@@ -129,9 +129,12 @@ public static class HrEndpoints
                 nameof(OfferLetter) => Permissions.HrRecruitment,
                 nameof(Domain.Organisation.Letterhead) => Permissions.OrganisationManage,
                 nameof(ContractDocument) => Permissions.SalaryRead,
+                nameof(Domain.Compliance.StatutoryRuleVerification) => Permissions.StatutoryApprove,
                 _ => Permissions.HrDocuments,
             };
             var allowed = ctx.Has(permission) || (f.EmployeeId is { } e && (access.IsSelf(e) && f.OwnerType != nameof(HrCase) || await access.IsLineManagerOfAsync(e, ct) && f.OwnerType is nameof(LeaveRequest) or nameof(ExpenseClaim)));
+            // Statutory verification evidence is also for auditors and payroll administrators.
+            if (!allowed && f.OwnerType == nameof(Domain.Compliance.StatutoryRuleVerification)) allowed = ctx.Has(Permissions.AuditRead) || ctx.Has(Permissions.StatutoryManage);
             // A candidate's CV is open to the requisition's hiring manager and the interview panel.
             if (!allowed && f.OwnerType == nameof(JobApplication) && f.OwnerId is { } appId && await db.JobApplications.FirstOrDefaultAsync(a => a.Id == appId, ct) is { } cvOf)
                 allowed = Hiring.IsPanellist(ctx, cvOf) || Hiring.IsHiringManager(ctx, await db.JobRequisitions.FirstAsync(r => r.Id == cvOf.JobRequisitionId, ct));

@@ -51,3 +51,22 @@ public class StatutoryRuleVersionRecord : Entity
         ApprovalStatus = r.ApprovalStatus, LegalReference = r.LegalReference,
     };
 }
+
+/// <summary>
+/// An organisation's record that a qualified person checked a statutory rule version (rates, bands, caps, reliefs) against
+/// its source law or authority notice, with the evidence attached. Live payroll runs can't be approved on a rule version
+/// without one (PAY-03). The verifier must not be the person who approved the version.
+/// </summary>
+public class StatutoryRuleVerification : TenantEntity
+{
+    public Guid StatutoryRuleVersionId { get; set; }
+    public Guid VerifiedBy { get; set; }
+    public required string VerifiedByName { get; set; }
+    /// <summary>The verifier's professional standing, e.g. "Certified Public Accountant, ICPAK member 12345".</summary>
+    public required string Capacity { get; set; }
+    /// <summary>What the parameters were checked against, e.g. "Finance Act 2023 s.24; KRA PAYE notice of 1 July 2023".</summary>
+    public required string Source { get; set; }
+    public Guid? EvidenceFileId { get; set; }
+    public string? Note { get; set; }
+    public DateTimeOffset VerifiedAt { get; set; } = DateTimeOffset.UtcNow;
+}

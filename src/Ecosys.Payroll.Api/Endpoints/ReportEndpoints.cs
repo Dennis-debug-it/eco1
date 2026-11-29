@@ -155,6 +155,21 @@ public static class ReportEndpoints
             return Results.Ok(new { current = run.Reference, previous = previous?.Reference, rows, leavers, totals = new { currentNet = run.TotalNet, previousNet = previous?.TotalNet, currentGross = run.TotalGross, previousGross = previous?.TotalGross } });
         });
 
+        // Segregation of duties (PAY-02): who holds both sides of a control, and where one person may run payroll alone.
+        r.MapGet("/segregation-of-duties", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            if (!ctx.Has(Permissions.AuditRead) && !ctx.Has(Permissions.UsersManage)) throw new ForbiddenException("Audit or user-management permission required.");
+            var users = await db.Users.Where(u => u.IsActive).OrderBy(u => u.DisplayName).Select(u => new { u.Id, u.DisplayName, u.Email, u.Roles, u.MfaEnabled }).ToListAsync(ct);
+            var people = users.Select(u =>
+            {
+                var held = Permissions.ForRoles(u.Roles);
+                var conflicts = SegregationOfDuties.Conflicts.Where(c => held.Contains(c.A) && held.Contains(c.B)).Select(c => c.Description).ToList();
+                return new { u.Id, u.DisplayName, u.Email, u.Roles, u.MfaEnabled, conflicts };
+            }).Where(u => u.conflicts.Count > 0).ToList();
+            var entities = (await db.LegalEntities.ToListAsync(ct))
+                .Select(e => new { e.Id, e.Name, onePersonPayroll = e.Settings.AllowPreparerToApprove, reviewRequired = e.Settings.RequireReviewBeforeApproval, e.Settings.MinimumApprovals });
+            return Results.Ok(new { people, entities, rules = SegregationOfDuties.Conflicts.Select(c => c.Description) });
+        });
         // Tamper evidence: re-computes this organisation's sealed audit days. Auditors keep the checkpoint list off-box.
         r.MapGet("/audit/integrity", async (ITenantContext ctx, AuditIntegrity integrity, CancellationToken ct) =>
         {
@@ -208,3 +223,17 @@ public static class ReportEndpoints
 }
 
 public sealed record VarianceRow(string EmployeeNumber, string EmployeeName, decimal CurrentGross, decimal? PreviousGross, decimal CurrentNet, decimal? PreviousNet, decimal? NetChange, decimal? NetChangePercent, string Status);
+
+/// <summary>Pairs of permissions one person should not hold together; holding both defeats a control.</summary>
+public static class SegregationOfDuties
+{
+    public static readonly (string A, string B, string Description)[] Conflicts =
+    [
+        (Permissions.PayrollPrepare, Permissions.PayrollApprove, "Prepares and approves payroll"),
+        (Permissions.PayrollApprove, Permissions.PaymentsManage, "Approves payroll and releases payments"),
+        (Permissions.PayrollPrepare, Permissions.PaymentsManage, "Prepares payroll and releases payments"),
+        (Permissions.SalaryWrite, Permissions.PayrollApprove, "Changes pay and approves payroll"),
+        (Permissions.UsersManage, Permissions.PayrollApprove, "Grants access and approves payroll"),
+        (Permissions.StatutoryManage, Permissions.StatutoryApprove, "Drafts and approves statutory rules"),
+    ];
+}

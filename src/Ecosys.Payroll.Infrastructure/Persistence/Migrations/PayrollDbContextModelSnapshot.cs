@@ -1075,6 +1075,89 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.ToTable("staff_loans", (string)null);
                 });
 
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Compliance.StatutoryRuleVerification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Capacity")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("capacity");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid?>("EvidenceFileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("evidence_file_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<Guid>("StatutoryRuleVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("statutory_rule_version_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<DateTimeOffset>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verified_at");
+
+                    b.Property<Guid>("VerifiedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("verified_by");
+
+                    b.Property<string>("VerifiedByName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("verified_by_name");
+
+                    b.HasKey("Id")
+                        .HasName("pk_statutory_rule_verifications");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_statutory_rule_verifications_tenant_id");
+
+                    b.HasIndex("TenantId", "StatutoryRuleVersionId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_statutory_rule_verifications_tenant_id_statutory_rule_versi")
+                        .HasFilter("is_deleted = false");
+
+                    b.ToTable("statutory_rule_verifications", (string)null);
+                });
+
             modelBuilder.Entity("Ecosys.Payroll.Domain.Compliance.StatutoryRuleVersionRecord", b =>
                 {
                     b.Property<Guid>("Id")

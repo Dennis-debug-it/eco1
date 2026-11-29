@@ -44,6 +44,7 @@ public static class DependencyInjection
 
         services.AddScoped<AuditService>();
         services.AddScoped<StatutoryRuleService>();
+        services.AddScoped<StatutoryVerificationService>();
         services.AddScoped<PayrollInputAssembler>();
         services.AddScoped<JournalBuilder>();
         services.AddScoped<PayrollRunService>();

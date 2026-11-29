@@ -52,6 +52,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
     public DbSet<StaffLoan> StaffLoans => Set<StaffLoan>();
 
     public DbSet<StatutoryRuleVersionRecord> StatutoryRuleVersions => Set<StatutoryRuleVersionRecord>();
+    public DbSet<StatutoryRuleVerification> StatutoryRuleVerifications => Set<StatutoryRuleVerification>();
 
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
     public DbSet<PayrollRunEmployee> PayrollRunEmployees => Set<PayrollRunEmployee>();
@@ -312,6 +313,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
         });
 
         TenantEntity<AuditCheckpoint>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());
+        TenantEntity<StatutoryRuleVerification>(b, e => e.HasIndex(x => new { x.TenantId, x.StatutoryRuleVersionId }).IsUnique().HasFilter("is_deleted = false"));
 
         // ---- Optimistic concurrency ------------------------------------------------------
         // PostgreSQL's xmin changes on every update, so an UPDATE carrying a stale value matches no row and SaveChanges throws

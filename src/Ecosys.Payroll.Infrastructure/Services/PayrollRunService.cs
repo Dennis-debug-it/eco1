@@ -28,7 +28,8 @@ public sealed class PayrollRunService(
     PayrollInputAssembler assembler,
     PayrollCalculatorRegistry calculators,
     JournalBuilder journals,
-    NotificationService notifications)
+    NotificationService notifications,
+    StatutoryVerificationService verification)
 {
     public async Task<PayrollRun> CreateAsync(CreateRunRequest req, CancellationToken ct = default)
     {
@@ -270,6 +271,7 @@ public sealed class PayrollRunService(
         var earlier = await db.PayrollApprovals.Where(a => a.PayrollRunId == run.Id && a.Action == ApprovalAction.Approved && a.CreatedAt >= since)
             .Select(a => a.ActorId).Distinct().ToListAsync(ct);
         if (earlier.Contains(me)) throw new InvalidStateException("You have already approved this run. It needs approval from someone else.");
+        await verification.EnsureVerifiedAsync(run, ct); // no live approval on statutory parameters nobody has checked
         run.ApprovalsRequired = Math.Max(1, entity.Settings.MinimumApprovals);
         run.ApprovalsReceived = earlier.Count + 1;
 

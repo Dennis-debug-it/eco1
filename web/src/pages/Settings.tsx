@@ -6,6 +6,7 @@ import { useLegalEntities } from '../lib/lookups'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tabs, PasswordInput } from '../components/ui'
 import MfaEnrol from '../components/MfaEnrol'
 import ChangePassword from '../components/ChangePassword'
+import { SegregationReport } from '../components/SegregationReport'
 
 type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string }
 type Notification = { id: string; channel: string; recipient: string; recipientName?: string; template: string; subject: string; status: string; attempts: number; sentAt?: string; lastError?: string; createdAt: string }
@@ -20,7 +21,7 @@ export default function SettingsPage() {
     <>
       <PageHead title="Settings & security" sub={admin ? 'Users, roles, two-step verification and outgoing notifications' : 'Your sign-in security'} />
       <Tabs value={tab} onChange={setTab} tabs={[...(admin ? [{ id: 'users' as const, label: 'Users & roles' }] : []), ...(admin && !operator ? [{ id: 'notifications' as const, label: 'Notifications' }] : []), { id: 'security' as const, label: 'My security' }]} />
-      {tab === 'users' && admin && <Users />}
+      {tab === 'users' && admin && <>{can(P.UsersManage) && !operator && <SegregationReport />}<Users /></>}
       {tab === 'notifications' && admin && <Notifications />}
       {tab === 'security' && <MySecurity />}
     </>
