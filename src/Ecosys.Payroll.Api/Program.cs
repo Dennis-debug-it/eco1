@@ -116,6 +116,7 @@ app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
 app.UseMiddleware<ApiClientGateMiddleware>();
 app.UseMiddleware<SubscriptionGateMiddleware>();
+app.UseMiddleware<MaintenanceMiddleware>();
 app.UseMiddleware<IdempotencyMiddleware>();
 app.UseAuthorization();
 

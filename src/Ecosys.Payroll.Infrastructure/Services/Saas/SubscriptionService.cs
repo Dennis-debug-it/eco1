@@ -44,9 +44,9 @@ public static class InvoiceCalculator
 /// The caller's own subscription: entitlement checks used by the API, and the customer's billing actions
 /// (activate, change plan, cancel). Cross-tenant work (billing runs, payments, operator actions) is in <see cref="BillingService"/>.
 /// </summary>
-public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tenant, AuditService audit, IConfiguration config)
+public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tenant, AuditService audit, SaasOptions options)
 {
-    private readonly SaasOptions _options = SaasOptions.From(config);
+    private readonly SaasOptions _options = options;
 
     /// <summary>Employees that count towards plan limits and per-employee pricing: everyone on the books who has not left.</summary>
     public static readonly EmploymentStatus[] CountedStatuses = [EmploymentStatus.Active, EmploymentStatus.OnLeave, EmploymentStatus.Suspended];

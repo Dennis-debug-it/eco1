@@ -12,6 +12,7 @@ public partial class PayrollDbContext
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
     public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
     public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
+    public DbSet<Domain.Organisation.PlatformSettings> PlatformSettings => Set<Domain.Organisation.PlatformSettings>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
@@ -41,6 +42,8 @@ public partial class PayrollDbContext
             e.Ignore(x => x.Balance);
         });
         TenantEntity<TenantFeatureOverride>(b, e => e.HasIndex(x => new { x.TenantId, x.Feature }).IsUnique());
+        // Platform-level, one row: not a tenant's record.
+        b.Entity<Domain.Organisation.PlatformSettings>(e => e.HasQueryFilter(x => !x.IsDeleted));
         TenantEntity<SubscriptionPayment>(b, e =>
         {
             e.HasIndex(x => x.InvoiceId);

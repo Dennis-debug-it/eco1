@@ -7487,6 +7487,102 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.ToTable("payroll_periods", (string)null);
                 });
 
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Organisation.PlatformSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("DefaultPlan")
+                        .HasColumnType("text")
+                        .HasColumnName("default_plan");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<int?>("GraceDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("grace_days");
+
+                    b.Property<int?>("InvoiceDueDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("invoice_due_days");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("MaintenanceBy")
+                        .HasColumnType("text")
+                        .HasColumnName("maintenance_by");
+
+                    b.Property<string>("MaintenanceMessage")
+                        .HasColumnType("text")
+                        .HasColumnName("maintenance_message");
+
+                    b.Property<bool>("MaintenanceMode")
+                        .HasColumnType("boolean")
+                        .HasColumnName("maintenance_mode");
+
+                    b.Property<DateTimeOffset?>("MaintenanceSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("maintenance_since");
+
+                    b.Property<string>("PaymentInstructions")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_instructions");
+
+                    b.Property<bool?>("RequireEmailVerification")
+                        .HasColumnType("boolean")
+                        .HasColumnName("require_email_verification");
+
+                    b.Property<string>("SellerAddress")
+                        .HasColumnType("text")
+                        .HasColumnName("seller_address");
+
+                    b.Property<string>("SellerName")
+                        .HasColumnType("text")
+                        .HasColumnName("seller_name");
+
+                    b.Property<string>("SellerTaxPin")
+                        .HasColumnType("text")
+                        .HasColumnName("seller_tax_pin");
+
+                    b.Property<bool?>("SignupEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("signup_enabled");
+
+                    b.Property<string>("SupportEmail")
+                        .HasColumnType("text")
+                        .HasColumnName("support_email");
+
+                    b.Property<int?>("TrialDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("trial_days");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_platform_settings");
+
+                    b.ToTable("platform_settings", (string)null);
+                });
+
             modelBuilder.Entity("Ecosys.Payroll.Domain.Organisation.Tenant", b =>
                 {
                     b.Property<Guid>("Id")

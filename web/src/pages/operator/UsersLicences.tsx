@@ -22,7 +22,7 @@ export default function UsersLicencesPage() {
       <ErrorBox error={q.error} />
       {q.isLoading ? <Loading /> : t && <>
         <div className="grid c4" style={{ marginBottom: 16 }}>
-          <Stat label="Staff accounts" value={fmt.int(t.staffAccounts)} hint={`${fmt.int(t.selfServiceAccounts)} self-service accounts (free)`} />
+          <Stat label="Staff accounts" value={fmt.int(t.staffAccounts)} hint={`${fmt.int(t.selfServiceAccounts)} self-service ${t.selfServiceAccounts === 1 ? 'account' : 'accounts'} (free)`} />
           <Stat label="Signed in within 30 days" value={fmt.int(t.signedInLast30Days)} hint="Staff and self-service" />
           <Stat label="Staff without an authenticator" value={fmt.int(t.staffWithoutAuthenticator)} hint="Asked to set one up at their next sign-in" />
           <Stat label="Failed sign-ins (24 h)" value={fmt.int(t.failedSignIns24h)} hint={`${t.lockedNow} accounts locked now · ${t.atStaffLimit} organisations at their staff limit`} />
@@ -30,9 +30,9 @@ export default function UsersLicencesPage() {
         <div className="card">
           {!q.data!.organisations.length ? <Empty>No organisations yet.</Empty> : <div className="table-wrap"><table>
             <thead><tr>
-              <th>Organisation</th><th className="num">Staff seats</th><th className="num">Self-service</th><th className="num">Active (30 d)</th>
-              <th className="num" title="Staff who haven't signed in for 90 days">Dormant staff</th><th className="num">No authenticator</th>
-              <th className="num">Failed sign-ins (24 h)</th><th className="num">Locked</th><th className="num">Lockouts (7 d)</th>
+              <th>Organisation</th><th className="num">Staff seats</th><th className="num">Self-service</th><th className="num" title="Signed in within 30 days">Active 30 d</th>
+              <th className="num" title="Staff who haven't signed in for 90 days">Dormant</th><th className="num" title="Staff without an authenticator app">No 2-step</th>
+              <th className="num" title="Failed sign-ins in the last 24 hours">Failed 24 h</th><th className="num">Locked</th><th className="num" title="Lockouts in the last 7 days">Lockouts 7 d</th>
             </tr></thead>
             <tbody>{q.data!.organisations.map(o => <tr key={o.id}>
               <td><Link to={`/operator/organisations/${o.id}`}>{o.name}</Link><div className="mono small muted">{o.slug}{o.signInBlocked && ' · sign-in blocked'}</div></td>

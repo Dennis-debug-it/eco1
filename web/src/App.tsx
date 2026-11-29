@@ -37,6 +37,7 @@ import OrganisationProfilePage from './pages/operator/OrganisationProfile'
 import SubscriptionsPage from './pages/operator/Subscriptions'
 import OperatorsPage from './pages/operator/Operators'
 import UsersLicencesPage from './pages/operator/UsersLicences'
+import ConfigurationPage from './pages/operator/Configuration'
 import { roleLabel } from './pages/operator/shared'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
@@ -95,6 +96,7 @@ export default function App() {
     { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
     { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
+    { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
     { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
   ]
@@ -152,6 +154,7 @@ export default function App() {
           <button className="menu-btn" aria-label="Menu" aria-expanded={menu.open} aria-controls="main-menu" onClick={menu.toggle}><span aria-hidden>☰</span></button>
           <div className="brand"><div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div></div>
         </header>}
+        {b?.maintenance && <div className="alert warn" role="status"><b>Maintenance in progress.</b> {b.maintenance.message} You can still view and export your records; changes are paused until it ends.</div>}
         {b && <SubscriptionBanner status={b} admin={can(P.BillingManage)} />}
         {migration.data?.inMigration && <div className="alert info" role="status">Migration mode: payroll can be calculated and compared with the old system, but not approved, paid or filed until go-live is signed. <NavLink to="/migration">Data migration</NavLink></div>}
         <Routes>
@@ -164,6 +167,7 @@ export default function App() {
           <Route path="/operator/subscriptions" element={<SubscriptionsPage />} />
           <Route path="/operator/operators" element={<OperatorsPage />} />
           <Route path="/operator/users" element={<UsersLicencesPage />} />
+          <Route path="/operator/configuration" element={<ConfigurationPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />

@@ -57,6 +57,8 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Cross-tenant billing work belongs in `BillingService` (tenant filter off). Write its audit rows to the customer's tenant.
   - Call `EntitlementCache.Invalidate` after changing a subscription in a request.
   - The operator console (`/api/platform`) never returns employee or payroll data.
+  - Read SaaS settings by injecting `SaasOptions` (scoped: the server configuration plus the operator's console changes from `PlatformSettingsService`). Never call `SaasOptions.From(config)` outside that service. New `PlatformSettings` fields are nullable, meaning "use the configuration".
+  - Maintenance mode (`MaintenanceMiddleware`) refuses customer writes except `/auth`. Reads, exports and the operator console keep working.
   - Operator roles (`Roles.Platform`: administrator, operations, finance) hold only `PlatformPermissions`, and only when signed in to the `platform` organisation. Give every `/api/platform` endpoint `.Need(PlatformPermissions.X)`, and leave money (revenue, balances, invoices) out of responses for callers without `platform.billing.read`.
   - Operator accounts are managed only under `/api/platform/operators`. Tenant user administration refuses operator roles.
   - An operator never learns a customer's password. Accounts the console opens in a customer organisation get a single-use link (`PasswordResetEndpoints.IssueLink`), and the organisation's administrators are told why.

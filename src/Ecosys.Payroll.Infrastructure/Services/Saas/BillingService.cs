@@ -19,9 +19,9 @@ public sealed record BillingCycleResult(int TrialsConverted, int TrialsExpired, 
 /// arrears, dunning), payments and operator actions. Runs with the tenant filter off, so every method either
 /// belongs to the platform operator (checked by the caller) or to a background job.
 /// </summary>
-public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, IConfiguration config)
+public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, SaasOptions options, IConfiguration config)
 {
-    private readonly SaasOptions _options = SaasOptions.From(config);
+    private readonly SaasOptions _options = options;
     private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
 
     /// <summary>Starts a trial for a newly created tenant. The caller saves.</summary>

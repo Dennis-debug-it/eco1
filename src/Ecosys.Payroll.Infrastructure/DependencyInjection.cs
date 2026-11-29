@@ -90,7 +90,9 @@ public static class DependencyInjection
         services.AddScoped<Services.Saas.SubscriptionService>();
         services.AddScoped<Services.Saas.BillingService>();
         var saas = Services.Saas.SaasOptions.From(config);
-        services.AddSingleton(saas);
+        // The settings in force: configuration plus the operator's console changes, read per request.
+        services.AddSingleton<Services.Saas.PlatformSettingsService>();
+        services.AddScoped(sp => sp.GetRequiredService<Services.Saas.PlatformSettingsService>().Current());
         if (saas.Enabled && config.GetValue("Saas:BillingJobEnabled", true)) services.AddHostedService<Services.Saas.BillingJob>();
         services.AddSingleton<Services.Hr.HrReminderJob>();
         if (config.GetValue("Notifications:Enabled", true)) services.AddHostedService(sp => sp.GetRequiredService<Services.Hr.HrReminderJob>());

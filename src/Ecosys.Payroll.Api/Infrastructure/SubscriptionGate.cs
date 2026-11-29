@@ -28,7 +28,7 @@ public sealed class EntitlementCache(IMemoryCache cache)
 /// billing, but cannot change anything else (402 SUBSCRIPTION_INACTIVE). Modules outside the plan answer 402
 /// FEATURE_NOT_IN_PLAN. Operator-managed tenants (no subscription) are never restricted.
 /// </summary>
-public sealed class SubscriptionGateMiddleware(RequestDelegate next, SaasOptions options)
+public sealed class SubscriptionGateMiddleware(RequestDelegate next)
 {
     /// <summary>
     /// The API areas each plan feature switches on. A new module that isn't in every plan gets a feature in
@@ -51,7 +51,7 @@ public sealed class SubscriptionGateMiddleware(RequestDelegate next, SaasOptions
     /// <summary>Still writable while read-only: signing in and security, and billing (so the customer can pay or reactivate).</summary>
     private static readonly string[] AlwaysWritable = ["/api/payroll/auth", "/api/payroll/billing"];
 
-    public async Task InvokeAsync(HttpContext http, ITenantContext ctx, EntitlementCache cache, SubscriptionService subscriptions)
+    public async Task InvokeAsync(HttpContext http, ITenantContext ctx, EntitlementCache cache, SubscriptionService subscriptions, SaasOptions options)
     {
         if (!options.Enabled || ctx.TenantId is not { } tenantId
             || !(http.Request.Path.StartsWithSegments("/api/payroll") || http.Request.Path.StartsWithSegments(ApiClientGateMiddleware.ApiPrefix)))
@@ -83,5 +83,31 @@ public sealed class SubscriptionGateMiddleware(RequestDelegate next, SaasOptions
     {
         http.Response.StatusCode = StatusCodes.Status402PaymentRequired;
         return http.Response.WriteAsJsonAsync(new { title, status = 402, code, detail });
+    }
+}
+
+/// <summary>
+/// Maintenance mode, switched on in the operator console. Customers keep signing in, reading and exporting; every change
+/// answers 503 MAINTENANCE with the operator's message until it is switched off. The operator console is unaffected.
+/// </summary>
+public sealed class MaintenanceMiddleware(RequestDelegate next)
+{
+    /// <summary>Still writable: signing in, passwords and authenticators, so nobody is locked out by maintenance.</summary>
+    private static readonly string[] AlwaysWritable = ["/api/payroll/auth"];
+
+    public async Task InvokeAsync(HttpContext http, PlatformSettingsService settings)
+    {
+        var path = http.Request.Path;
+        var write = !(HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method) || HttpMethods.IsOptions(http.Request.Method));
+        if (write && (path.StartsWithSegments("/api/payroll") || path.StartsWithSegments(ApiClientGateMiddleware.ApiPrefix))
+            && !AlwaysWritable.Any(p => path.StartsWithSegments(p)) && settings.Maintenance() is { On: true } m)
+        {
+            http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            http.Response.Headers.RetryAfter = "600";
+            await http.Response.WriteAsJsonAsync(new { title = "Maintenance in progress", status = 503, code = "MAINTENANCE",
+                detail = $"{(string.IsNullOrWhiteSpace(m.Message) ? "Ecosys is being updated." : m.Message.Trim())} You can still view and export your records; changes are paused until maintenance ends." });
+            return;
+        }
+        await next(http);
     }
 }

@@ -28,7 +28,7 @@ public static class BillingEndpoints
         g.MapCustomerReceipts();
 
         // Drives the banner and which modules the app shows. No amounts.
-        g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PayrollDbContext db, CancellationToken ct) =>
+        g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PlatformSettingsService settings, PayrollDbContext db, CancellationToken ct) =>
         {
             var ent = await subs.GetEntitlementsAsync(ctx.RequireTenant(), ct);
             object? usage = null;
@@ -40,6 +40,8 @@ public static class BillingEndpoints
                 saas = options.Enabled, managed = ent.Managed, status = ent.Status, planCode = ent.PlanCode, planName = ent.PlanName, features = ent.Features,
                 readOnly = ent.ReadOnly, trialEndsOn = ent.TrialEndsOn, trialDaysLeft = ent.TrialEndsOn is { } end ? Math.Max(0, end.DayNumber - today.DayNumber) : (int?)null,
                 activated = ent.Activated, cancelAtPeriodEnd = ent.CancelAtPeriodEnd, suspensionReason = ent.SuspensionReason, usage,
+                // Shown as a banner to everyone signed in while changes are paused.
+                maintenance = settings.Maintenance() is { On: true } m ? new { message = m.Message, since = m.Since } : null,
             });
         });
 

@@ -10,6 +10,7 @@ export type BillingStatus = {
   saas: boolean; managed: boolean; status?: 'Trialing' | 'Active' | 'PastDue' | 'Suspended' | 'Cancelled'; planCode?: string; planName?: string; features: string[]
   readOnly: boolean; trialEndsOn?: string; trialDaysLeft?: number; activated: boolean; cancelAtPeriodEnd: boolean; suspensionReason?: string
   usage?: { employees: number; maxEmployees?: number | null; legalEntities: number; maxLegalEntities?: number | null; users?: number; maxUsers?: number | null }
+  maintenance?: { message?: string; since?: string } | null
 }
 
 /** Plan features (PlanFeatures on the server). Everything else is in every plan. */

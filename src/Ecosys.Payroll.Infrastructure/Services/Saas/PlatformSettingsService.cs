@@ -1,0 +1,79 @@
+using Ecosys.Payroll.Domain.Organisation;
+using Ecosys.Payroll.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Ecosys.Payroll.Infrastructure.Services.Saas;
+
+/// <summary>Whether maintenance mode is on, and what customers are told.</summary>
+public sealed record MaintenanceState(bool On, string? Message, DateTimeOffset? Since);
+
+/// <summary>
+/// The SaaS settings in force: the server configuration with the operator's console changes laid over it. Read on almost
+/// every request, so the stored row is cached briefly; a change made on another server instance applies within 15 seconds.
+/// </summary>
+public sealed class PlatformSettingsService(IConfiguration config, IServiceScopeFactory scopes, ILogger<PlatformSettingsService> log)
+{
+    private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(15);
+    private readonly SaasOptions _baseline = SaasOptions.From(config);
+    private readonly object _gate = new();
+    private (PlatformSettings? Row, DateTimeOffset At)? _cache;
+
+    /// <summary>The server configuration alone, before console changes.</summary>
+    public SaasOptions Baseline => _baseline;
+
+    public SaasOptions Current() => Apply(_baseline, Row(), config);
+
+    public MaintenanceState Maintenance()
+    {
+        var r = Row();
+        return r is { MaintenanceMode: true } ? new MaintenanceState(true, r.MaintenanceMessage, r.MaintenanceSince) : new MaintenanceState(false, null, null);
+    }
+
+    /// <summary>Call after saving a change, so this instance applies it at once.</summary>
+    public void Invalidate() { lock (_gate) _cache = null; }
+
+    public static SaasOptions Apply(SaasOptions o, PlatformSettings? r, IConfiguration config)
+    {
+        if (r is null) return o;
+        var applied = o with
+        {
+            SignupEnabled = r.SignupEnabled ?? o.SignupEnabled,
+            RequireEmailVerification = r.RequireEmailVerification ?? o.RequireEmailVerification,
+            TrialDays = r.TrialDays ?? o.TrialDays,
+            GraceDays = r.GraceDays ?? o.GraceDays,
+            InvoiceDueDays = r.InvoiceDueDays ?? o.InvoiceDueDays,
+            DefaultPlan = Text(r.DefaultPlan) ?? o.DefaultPlan,
+            SellerName = Text(r.SellerName) ?? o.SellerName,
+            SellerTaxPin = Text(r.SellerTaxPin) ?? o.SellerTaxPin,
+            SellerAddress = Text(r.SellerAddress) ?? o.SellerAddress,
+            PaymentInstructions = Text(r.PaymentInstructions) ?? o.PaymentInstructions,
+            SupportEmail = Text(r.SupportEmail) ?? o.SupportEmail,
+        };
+        // With the shared Ecosys identity provider, accounts are created there: sign-up stays off whatever is stored.
+        return config["Auth:Mode"] == "Ecosys" ? applied with { SignupEnabled = false } : applied;
+    }
+
+    private static string? Text(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    private PlatformSettings? Row()
+    {
+        lock (_gate) if (_cache is { } c && DateTimeOffset.UtcNow - c.At < Ttl) return c.Row;
+        PlatformSettings? row = null;
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
+            row = db.PlatformSettings.AsNoTracking().FirstOrDefault(s => s.Id == PlatformSettings.SingletonId);
+        }
+        catch (Exception ex)
+        {
+            // Never let a settings read take the service down (e.g. before migrations have run): fall back to the configuration.
+            log.LogWarning(ex, "Could not read platform settings; using the server configuration.");
+        }
+        lock (_gate) _cache = (row, DateTimeOffset.UtcNow);
+        return row;
+    }
+}
