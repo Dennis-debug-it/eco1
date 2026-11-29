@@ -66,6 +66,7 @@ public partial class SaasTests
     public async Task A_customer_pays_from_the_billing_page_with_a_prompt_on_their_phone()
     {
         var (admin, tenantId, inv) = await OwingAsync("Phone Prompt Ltd");
+        await RollOutAsync(100); // the prompt is behind a feature flag
         var started = await admin.PostJson($"{B}/billing/invoices/{inv.Id}/mpesa", new { phone = "0712 345 678" });
         var prompt = app.Mpesa.Prompts.Single(p => p.Reference == inv.Number);
         Assert.Equal("254712345678", prompt.Phone);
@@ -94,6 +95,7 @@ public partial class SaasTests
     public async Task A_prompt_cancelled_on_the_phone_leaves_the_invoice_open()
     {
         var (admin, tenantId, inv) = await OwingAsync("Cancelled Prompt Ltd");
+        await RollOutAsync(100);
         var started = await admin.PostJson($"{B}/billing/invoices/{inv.Id}/mpesa", new { phone = "+254 712 345 678" });
         var checkout = app.Mpesa.Prompts.Single(p => p.Reference == inv.Number).CheckoutId;
         var callback = new { Body = new { stkCallback = new { MerchantRequestID = "m-2", CheckoutRequestID = checkout, ResultCode = 1032, ResultDesc = "Request cancelled by user" } } };

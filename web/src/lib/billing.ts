@@ -24,6 +24,8 @@ export type BillingStatus = {
   readOnly: boolean; trialEndsOn?: string; trialDaysLeft?: number; activated: boolean; cancelAtPeriodEnd: boolean; suspensionReason?: string
   usage?: { employees: number; maxEmployees?: number | null; legalEntities: number; maxLegalEntities?: number | null; users?: number; maxUsers?: number | null }
   maintenance?: { message?: string; since?: string } | null
+  /** Feature flags on for this organisation (gradual rollouts). */
+  flags?: string[]
 }
 
 /** Plan features (PlanFeatures on the server). Everything else is in every plan. */
@@ -34,6 +36,14 @@ export const Feature = {
 export const featureLabel: Record<string, string> = {
   recruitment: 'Recruitment', performance: 'Performance', learning: 'Learning & development', cases: 'Employee relations cases',
   people_records: 'Positions, benefits & assets', api: 'API & webhooks',
+}
+
+/** Feature flags (FeatureFlagCatalog on the server). */
+export const Flag = { MpesaPrompt: 'mpesa-prompt' } as const
+
+/** Whether a gradually rolled-out feature is on for the signed-in organisation. */
+export function useFlag(flag: string) {
+  return useBillingStatus().data?.flags?.includes(flag) ?? false
 }
 
 /** Subscription status for the signed-in organisation. Operator-managed organisations and licensed installs report managed: true. */

@@ -8,6 +8,8 @@ using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
+using Ecosys.Payroll.Domain.Organisation;
+using Ecosys.Payroll.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ecosys.Payroll.Api.Endpoints;
@@ -54,9 +56,11 @@ public static class MpesaEndpoints
     /// <summary>On the customer's Billing page: send a payment prompt to a phone, then check how it went.</summary>
     public static void MapCustomerMpesa(this RouteGroupBuilder billing)
     {
-        billing.MapPost("/invoices/{id:guid}/mpesa", async (Guid id, MpesaPromptBody b, ITenantContext ctx, PayrollDbContext db, MpesaService mpesa, CancellationToken ct) =>
+        billing.MapPost("/invoices/{id:guid}/mpesa", async (Guid id, MpesaPromptBody b, ITenantContext ctx, PayrollDbContext db, MpesaService mpesa, FeatureFlags flags, CancellationToken ct) =>
         {
             ctx.Require(Permissions.BillingManage);
+            if (!await flags.IsOnAsync(FeatureFlagCatalog.MpesaPrompt, ctx.RequireTenant(), ct))
+                throw new InvalidStateException("Paying with an M-Pesa prompt isn't available for your organisation yet. Pay the Paybill with the invoice number as the account number.");
             if (ctx.SupportGrantId is not null) throw new ForbiddenException("A support session can't make payments.");
             var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), id);
             var tx = await mpesa.PromptAsync(inv, b.Phone, ct);

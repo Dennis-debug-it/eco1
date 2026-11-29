@@ -18,6 +18,7 @@ public partial class PayrollDbContext
     public DbSet<Domain.Identity.SupportAccessGrant> SupportAccessGrants => Set<Domain.Identity.SupportAccessGrant>();
     public DbSet<Domain.Organisation.Announcement> Announcements => Set<Domain.Organisation.Announcement>();
     public DbSet<Domain.Organisation.PlatformAlert> PlatformAlerts => Set<Domain.Organisation.PlatformAlert>();
+    public DbSet<Domain.Organisation.FeatureFlag> FeatureFlags => Set<Domain.Organisation.FeatureFlag>();
     public DbSet<TenantUsageSnapshot> TenantUsageSnapshots => Set<TenantUsageSnapshot>();
     public DbSet<ApiCallCount> ApiCallCounts => Set<ApiCallCount>();
     public DbSet<Domain.Identity.SupportTicket> SupportTickets => Set<Domain.Identity.SupportTicket>();
@@ -76,6 +77,13 @@ public partial class PayrollDbContext
             e.Property(x => x.PlanCodes).HasColumnType("jsonb");
             e.Property(x => x.TenantIds).HasColumnType("jsonb");
             e.HasIndex(x => new { x.Status, x.StartsAt });
+        });
+        b.Entity<Domain.Organisation.FeatureFlag>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => x.Key).IsUnique();
+            e.Property(x => x.IncludeTenantIds).HasColumnType("jsonb");
+            e.Property(x => x.ExcludeTenantIds).HasColumnType("jsonb");
         });
         b.Entity<Domain.Organisation.PlatformAlert>(e =>
         {

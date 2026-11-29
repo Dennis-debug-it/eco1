@@ -5,6 +5,7 @@ using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Infrastructure.Documents;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
+using Ecosys.Payroll.Infrastructure.Services;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,7 +32,7 @@ public static class BillingEndpoints
         g.MapCustomerMpesa();
 
         // Drives the banner and which modules the app shows. No amounts.
-        g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PlatformSettingsService settings, PayrollDbContext db, CancellationToken ct) =>
+        g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PlatformSettingsService settings, PayrollDbContext db, FeatureFlags flags, CancellationToken ct) =>
         {
             var ent = await subs.GetEntitlementsAsync(ctx.RequireTenant(), ct);
             object? usage = null;
@@ -45,6 +46,8 @@ public static class BillingEndpoints
                 activated = ent.Activated, cancelAtPeriodEnd = ent.CancelAtPeriodEnd, suspensionReason = ent.SuspensionReason, usage,
                 // Shown as a banner to everyone signed in while changes are paused.
                 maintenance = settings.Maintenance() is { On: true } m ? new { message = m.Message, since = m.Since } : null,
+                // Feature flags on for this organisation (gradual rollouts from the operator console).
+                flags = await flags.OnForAsync(ctx.RequireTenant(), ct),
             });
         });
 

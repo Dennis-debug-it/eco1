@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../../lib/api'
 import { Badge, ErrorBox, Field, Loading, PageHead } from '../../components/ui'
+import { FeatureRollouts } from './FeatureRollouts'
 
 type Editable = {
   signupEnabled?: boolean | null; requireEmailVerification?: boolean | null; trialDays?: number | null; graceDays?: number | null; invoiceDueDays?: number | null
@@ -26,6 +27,7 @@ export default function ConfigurationPage() {
       {q.isLoading ? <Loading /> : q.data && <>
         <Maintenance s={q.data} />
         <SettingsForm s={q.data} />
+        <FeatureRollouts />
         <div className="grid c2" style={{ marginTop: 16 }}>
           <div className="card">
             <h3>Set on the server</h3>

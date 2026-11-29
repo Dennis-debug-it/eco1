@@ -220,6 +220,16 @@ Bank transfers and cheques are still recorded by hand (Invoices → Record payme
 
 Operations staff see the counts; revenue needs billing access.
 
+### Feature rollouts
+
+A new feature can be switched on gradually from Platform configuration → Feature rollouts (platform administrators only):
+
+1. Name pilot organisations that always get it.
+2. Raise the share of other organisations in steps (5%, 25%, 100%), watching System monitoring and support tickets in between.
+3. If something goes wrong, use **Roll back**. The feature goes off for everyone, pilots included, within 15 seconds, and the reason is kept. **Resume** brings the rollout back as it was.
+
+Each organisation keeps a fixed place in each feature's rollout, so raising the share only ever adds organisations. Every change is in the audit trail. The features available to roll out are declared by the developers; the console can't invent new ones.
+
 ### Unusual-activity alerts
 
 Every ten minutes the platform looks for activity worth a second look and lists it under System monitoring → Unusual activity:

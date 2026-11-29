@@ -207,9 +207,9 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
           <thead><tr><th>Usage</th><th>Included a month</th><th>Charged per</th><th>Price ({f.currency})</th><th /></tr></thead>
           <tbody>{f.usagePrices.map((u, i) => <tr key={u.meter}>
             <td>{usageMeters[u.meter] ?? u.meter}</td>
-            <td><input type="number" min="0" value={u.included} onChange={e => setUsage(i, { included: Number(e.target.value) })} aria-label="Included a month" /></td>
-            <td><input type="number" min="1" value={u.unitSize} onChange={e => setUsage(i, { unitSize: Number(e.target.value) })} aria-label="Charged per" /></td>
-            <td><input type="number" min="0" step="0.01" value={u.pricePerUnit} onChange={e => setUsage(i, { pricePerUnit: Number(e.target.value) })} aria-label="Price" /></td>
+            <td><input type="number" min="0" value={u.included} onChange={e => setUsage(i, { included: Number(e.target.value) })} aria-label="Included a month" style={{ width: 110 }} /></td>
+            <td><input type="number" min="1" value={u.unitSize} onChange={e => setUsage(i, { unitSize: Number(e.target.value) })} aria-label="Charged per" style={{ width: 110 }} /></td>
+            <td><input type="number" min="0" step="0.01" value={u.pricePerUnit} onChange={e => setUsage(i, { pricePerUnit: Number(e.target.value) })} aria-label="Price" style={{ width: 110 }} /></td>
             <td><button type="button" className="btn sm" onClick={() => setF({ ...f, usagePrices: f.usagePrices.filter((_, j) => j !== i) })}>Remove</button></td>
           </tr>)}</tbody>
         </table></div>}

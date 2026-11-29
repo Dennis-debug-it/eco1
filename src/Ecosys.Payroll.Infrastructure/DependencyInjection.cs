@@ -92,6 +92,7 @@ public static class DependencyInjection
         var saas = Services.Saas.SaasOptions.From(config);
         // The settings in force: configuration plus the operator's console changes, read per request.
         services.AddSingleton<Services.Saas.PlatformSettingsService>();
+        services.AddSingleton<Services.FeatureFlags>();
         services.AddSingleton<JobMonitor>();
         services.AddSingleton<RequestMetrics>();
         services.AddSingleton<Services.Saas.ApiCallMeter>();

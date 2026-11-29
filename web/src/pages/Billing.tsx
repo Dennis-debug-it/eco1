@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../lib/api'
-import { featureLabel, intervalExplainer, intervalLabel, intervalsOf, limitsLine, priceLine, termLine, usageLine, usageMeters, type Interval, type PlanView } from '../lib/billing'
+import { featureLabel, intervalExplainer, intervalLabel, intervalsOf, limitsLine, priceLine, termLine, usageLine, usageMeters, useFlag, Flag, type Interval, type PlanView } from '../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog } from '../components/ui'
 
 type Line = { description: string; quantity: number; unitPrice: number; amount: number }
@@ -25,6 +25,7 @@ export default function BillingPage() {
   const [details, setDetails] = useState(false)
   const [cancel, setCancel] = useState(false)
   const [mpesa, setMpesa] = useState<Invoice | null>(null)
+  const mpesaPrompt = useFlag(Flag.MpesaPrompt)
   const changePlan = useMutation({ mutationFn: (planCode: string) => api.post('/api/payroll/billing/plan', { planCode }), onSuccess: refresh })
   const resume = useMutation({ mutationFn: () => api.post('/api/payroll/billing/resume'), onSuccess: refresh })
   const interval = useMutation({ mutationFn: (i: Interval) => api.post<{ effectiveFrom?: string }>('/api/payroll/billing/interval', { interval: i }), onSuccess: refresh })
@@ -137,7 +138,7 @@ export default function BillingPage() {
               <td className="num">{i.billableEmployees}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{i.balance ? fmt.money(i.balance, i.currency) : '—'}</td>
               <td>{i.overdue ? <Badge status="Error">Overdue</Badge> : <Badge status={i.status} />}</td>
               <td style={{ whiteSpace: 'nowrap' }}>
-                {b.mpesa?.enabled && i.status === 'Open' && i.balance > 0 && <><button className="btn sm primary" onClick={() => setMpesa(i)}>Pay with M-Pesa</button>{' '}</>}
+                {b.mpesa?.enabled && mpesaPrompt && i.status === 'Open' && i.balance > 0 && <><button className="btn sm primary" onClick={() => setMpesa(i)}>Pay with M-Pesa</button>{' '}</>}
                 <button className="btn sm" onClick={() => api.download(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button>
               </td>
             </tr>)}</tbody>
@@ -155,7 +156,7 @@ export default function BillingPage() {
           </table></div>
         </>}
         <h3>How to pay</h3>
-        {b.mpesa?.enabled && b.mpesa.paybill && <p className="small">M-Pesa Paybill <b className="mono">{b.mpesa.paybill}</b>, account number: the invoice number. Payments show here within a minute, or use <i>Pay with M-Pesa</i> to get a prompt on your phone.</p>}
+        {b.mpesa?.enabled && b.mpesa.paybill && <p className="small">M-Pesa Paybill <b className="mono">{b.mpesa.paybill}</b>, account number: the invoice number. Payments show here within a minute{mpesaPrompt && <>, or use <i>Pay with M-Pesa</i> to get a prompt on your phone</>}.</p>}
         <p className="small">{b.paymentInstructions} Use the invoice number as the reference.{b.supportEmail && <> Questions: <a href={`mailto:${b.supportEmail}`}>{b.supportEmail}</a>.</>}</p>
       </div>
 
