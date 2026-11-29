@@ -16,7 +16,7 @@ export default function OrganisationProfilePage() {
   const refresh = useRefreshTenants()
   const [plan, setPlan] = useState('')
   const [until, setUntil] = useState(isoDate(14))
-  const [dialog, setDialog] = useState<'suspend' | 'block' | 'archive' | 'edit' | 'admin' | null>(null)
+  const [dialog, setDialog] = useState<'suspend' | 'block' | 'archive' | 'edit' | 'admin' | 'cancel' | 'grace' | null>(null)
   const act = useMutation({ mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(`/api/platform/tenants/${id}/${path}`, body ?? {}), onSuccess: () => refresh(id) })
 
   const back = <Link to="/operator/organisations">← All organisations</Link>
@@ -83,6 +83,8 @@ export default function OrganisationProfilePage() {
             </>}
             {s && !['Suspended', 'Cancelled'].includes(s.status) && <button className="btn" onClick={() => setDialog('suspend')}>Make read-only</button>}
             {s && ['Suspended', 'Cancelled', 'PastDue'].includes(s.status) && !trialOver && <button className="btn" disabled={act.isPending} onClick={() => act.mutate({ path: 'reactivate' })}>{reopensTrial ? 'Reopen trial' : 'Reactivate'}</button>}
+            {s && !s.inTrialStage && <button className="btn" onClick={() => setDialog('grace')}>Payment terms</button>}
+            {s && s.status !== 'Cancelled' && <button className="btn danger" onClick={() => setDialog('cancel')}>Cancel subscription</button>}
           </>}
           {can(PP.TenantsManage) && !d.tenant.archivedAt && <>
             <button className="btn" onClick={() => setDialog('edit')}>Edit details</button>
@@ -103,6 +105,12 @@ export default function OrganisationProfilePage() {
         {d.invoices.length === 0 ? <Empty>No invoices.</Empty> : <div className="table-wrap"><table><thead><tr><th>Number</th><th>Period</th><th>Due</th><th className="num">Total</th><th className="num">Paid</th><th>Status</th><th /></tr></thead>
           <tbody>{d.invoices.map(i => <tr key={i.id}><td className="mono">{i.number}</td><td>{fmt.date(i.periodStart)} – {fmt.date(i.periodEnd)}</td><td>{fmt.date(i.dueOn)}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{fmt.money(i.amountPaid, i.currency)}</td><td><Badge status={i.status} /></td>
             <td><button className="btn sm" onClick={() => api.download(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button></td></tr>)}</tbody></table></div>}
+        {d.payments.length > 0 && <>
+          <h3>Payments</h3>
+          <div className="table-wrap"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th /></tr></thead>
+            <tbody>{d.payments.map(p => <tr key={p.id}><td>{fmt.date(p.receivedAt)}</td><td>{p.method}</td><td className="mono">{p.reference}</td><td className="num">{fmt.money(p.amount)}</td>
+              <td><button className="btn sm" onClick={() => api.download(`/api/platform/payments/${p.id}/receipt`)}>Receipt</button></td></tr>)}</tbody></table></div>
+        </>}
       </div>}
 
       <div className="card">
@@ -123,6 +131,8 @@ export default function OrganisationProfilePage() {
         <p className="small">For a customer that has left or never started. Everyone is signed out and nobody can sign in, and the organisation leaves your working lists. Nothing is deleted, and you can restore it. The subscription must be cancelled (or the trial lapsed) and nothing owed.</p>
       </ReasonDialog>}
       {dialog === 'edit' && <EditDetails d={d} onClose={() => { setDialog(null); refresh(id) }} />}
+      {dialog === 'cancel' && <CancelDialog id={id} d={d} onClose={() => { setDialog(null); refresh(id) }} />}
+      {dialog === 'grace' && <GraceDialog id={id} current={d.subscription?.graceDaysOverride ?? null} onClose={() => { setDialog(null); refresh(id) }} />}
       {dialog === 'admin' && <AddAdministrator d={d} onClose={() => { setDialog(null); refresh(id) }} />}
     </>
   )
@@ -262,6 +272,44 @@ function LimitsDialog({ id, e, onClose }: { id: string; e: EntitlementView; onCl
         </div>
         <Field label="Reason (e.g. the agreement these come from)"><input value={f.reason} onChange={ev => setF({ ...f, reason: ev.target.value })} /></Field>
         <button className="btn primary" disabled={save.isPending}>Save limits</button>
+      </form>
+    </Modal>
+  )
+}
+
+function CancelDialog({ id, d, onClose }: { id: string; d: TenantDetail; onClose: () => void }) {
+  const s = d.subscription!
+  const trial = !!s.inTrialStage
+  const [f, setF] = useState({ reason: '', immediately: false })
+  const save = useMutation({ mutationFn: () => api.post(`/api/platform/tenants/${id}/cancel`, f), onSuccess: onClose })
+  return (
+    <Modal title="Cancel the subscription" onClose={onClose}>
+      <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
+        <ErrorBox error={save.error} />
+        <Field label="Reason (sent to the customer)"><input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} required /></Field>
+        {trial
+          ? <p className="small">The trial ends now and the account becomes read-only. Nothing is billed.</p>
+          : <label className="field inline" style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={f.immediately} onChange={e => setF({ ...f, immediately: e.target.checked })} /> End it now instead of on {fmt.date(s.currentPeriodEnd)}</label>}
+        <p className="small muted">Records are kept and can be exported. Unpaid invoices stay payable.{!trial && !f.immediately && ' The current period is billed as usual.'}</p>
+        <button className="btn danger" disabled={save.isPending}>Cancel subscription</button>
+      </form>
+    </Modal>
+  )
+}
+
+function GraceDialog({ id, current, onClose }: { id: string; current: number | null; onClose: () => void }) {
+  const [f, setF] = useState({ days: current == null ? '' : String(current), reason: '' })
+  const save = useMutation({ mutationFn: () => api.put(`/api/platform/tenants/${id}/grace`, { days: f.days === '' ? null : Number(f.days), reason: f.reason || null }), onSuccess: onClose })
+  return (
+    <Modal title="Payment terms" onClose={onClose}>
+      <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
+        <ErrorBox error={save.error} />
+        <p className="small">How many days after an invoice falls due the account may stay fully usable before it turns read-only. Leave empty for the platform default.</p>
+        <div className="form-grid">
+          <Field label="Days of grace"><input type="number" min="0" max="90" value={f.days} onChange={e => setF({ ...f, days: e.target.value })} /></Field>
+          <Field label="Reason"><input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} placeholder="e.g. 30-day terms in the contract" /></Field>
+        </div>
+        <button className="btn primary" disabled={save.isPending}>Save</button>
       </form>
     </Modal>
   )

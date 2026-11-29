@@ -108,6 +108,17 @@ export default function BillingPage() {
             </tr>)}</tbody>
           </table></div>
         )}
+        {b.payments.length > 0 && <>
+          <h3>Payments received</h3>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Received</th><th>Invoice</th><th>Reference</th><th className="num">Amount</th><th /></tr></thead>
+            <tbody>{b.payments.map(p => <tr key={p.id}>
+              <td>{fmt.date(p.receivedAt)}</td><td className="mono">{b.invoices.find(i => i.id === p.invoiceId)?.number ?? '—'}</td><td className="mono">{p.reference}</td>
+              <td className="num">{fmt.money(p.amount)}</td>
+              <td><button className="btn sm" onClick={() => api.download(`/api/payroll/billing/payments/${p.id}/receipt`)}>Receipt</button></td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
         <h3>How to pay</h3>
         <p className="small">{b.paymentInstructions} Use the invoice number as the reference.{b.supportEmail && <> Questions: <a href={`mailto:${b.supportEmail}`}>{b.supportEmail}</a>.</>}</p>
       </div>

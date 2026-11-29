@@ -112,7 +112,8 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         {
             var sub = subs.FirstOrDefault(s => s.Id == group.Key) ?? await db.Subscriptions.FirstAsync(s => s.Id == group.Key, ct);
             var oldest = group.OrderBy(i => i.DueOn).First();
-            if (sub.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue && oldest.DueOn.AddDays(_options.GraceDays) < today)
+            var grace = sub.GraceDaysOverride ?? _options.GraceDays;
+            if (sub.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue && oldest.DueOn.AddDays(grace) < today)
             {
                 Suspend(sub, $"Invoice {oldest.Number} overdue");
                 await NotifyAsync(sub, "billing.suspended", "Your Ecosys Payroll account is read-only",
@@ -124,7 +125,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                 sub.Status = SubscriptionStatus.PastDue;
                 Audit(sub.TenantId, "billing.past_due", sub.Id, new { invoice = oldest.Number });
                 await NotifyAsync(sub, "billing.past_due", $"Invoice {oldest.Number} is overdue",
-                    $"Invoice {oldest.Number} ({oldest.Currency} {oldest.Balance:N2}) was due on {oldest.DueOn:d MMM yyyy}. Please pay by {oldest.DueOn.AddDays(_options.GraceDays):d MMM yyyy} to avoid your account becoming read-only. {_options.PaymentInstructions}", ct);
+                    $"Invoice {oldest.Number} ({oldest.Currency} {oldest.Balance:N2}) was due on {oldest.DueOn:d MMM yyyy}. Please pay by {oldest.DueOn.AddDays(grace):d MMM yyyy} to avoid your account becoming read-only. {_options.PaymentInstructions}", ct);
                 pastDue++;
             }
         }
@@ -223,6 +224,46 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         sub.Status = SubscriptionStatus.Trialing; sub.TrialEndsOn = until;
         sub.SuspendedAt = null; sub.SuspensionReason = null; sub.CancelledAt = null; sub.CancellationReason = null; sub.CancelAtPeriodEnd = false;
         Audit(tenantId, "billing.trial.extended", sub.Id, new { before, until, from = status.ToString() });
+        await db.SaveChangesAsync(ct);
+        return sub;
+    }
+
+    /// <summary>
+    /// The operator ending a subscription. A trial, or <paramref name="immediately"/>, closes it now (read-only, data kept);
+    /// otherwise it runs to the end of the paid period, is billed for it, and closes then. Unpaid invoices stay payable.
+    /// </summary>
+    public async Task<Subscription> CancelAsync(Guid tenantId, string reason, bool immediately, CancellationToken ct)
+    {
+        var sub = await RequireAsync(tenantId, ct);
+        if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("Give a reason for cancelling.", "VALIDATION");
+        if (sub.Status == SubscriptionStatus.Cancelled) throw new InvalidStateException("The subscription is already cancelled.");
+        sub.CancellationReason = reason.Trim();
+        if (immediately || sub.InTrialStage || sub.CurrentPeriodEnd is null)
+        {
+            sub.Status = SubscriptionStatus.Cancelled; sub.CancelledAt = DateTimeOffset.UtcNow; sub.CancelAtPeriodEnd = false;
+            Audit(tenantId, "billing.subscription.cancelled", sub.Id, new { reason = sub.CancellationReason, immediately = true });
+            await NotifyAsync(sub, "billing.cancelled", "Your Ecosys Payroll subscription has ended",
+                $"Your subscription was cancelled: {sub.CancellationReason}. The account is now read-only: you can still sign in and export your records. Contact {_options.SupportEmail ?? "support"} to reopen it.", ct);
+        }
+        else
+        {
+            sub.CancelAtPeriodEnd = true;
+            Audit(tenantId, "billing.subscription.cancel_scheduled", sub.Id, new { reason = sub.CancellationReason, endsOn = sub.CurrentPeriodEnd });
+            await NotifyAsync(sub, "billing.cancel_scheduled", "Your Ecosys Payroll subscription will end",
+                $"Your subscription will end on {sub.CurrentPeriodEnd:d MMM yyyy}: {sub.CancellationReason}. Everything works until then; afterwards the account becomes read-only and your records stay available to export.", ct);
+        }
+        await db.SaveChangesAsync(ct);
+        return sub;
+    }
+
+    public async Task<Subscription> SetGraceDaysAsync(Guid tenantId, int? days, string? reason, CancellationToken ct)
+    {
+        var sub = await RequireAsync(tenantId, ct);
+        if (days is < 0 or > 90) throw new DomainException("Choose between 0 and 90 days, or none for the platform default.", "VALIDATION");
+        if (days is not null && string.IsNullOrWhiteSpace(reason)) throw new DomainException("Give a reason, e.g. the payment terms agreed.", "VALIDATION");
+        var before = sub.GraceDaysOverride;
+        sub.GraceDaysOverride = days;
+        Audit(tenantId, "billing.grace.changed", sub.Id, new { before, after = days, defaultDays = _options.GraceDays, reason = reason?.Trim() });
         await db.SaveChangesAsync(ct);
         return sub;
     }

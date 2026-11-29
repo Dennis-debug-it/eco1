@@ -122,6 +122,8 @@ public class Subscription : TenantEntity
     public int? MaxLegalEntitiesOverride { get; set; }
     public int? MaxUsersOverride { get; set; }
     public string? LimitsOverrideReason { get; set; }
+    /// <summary>Days after an invoice falls due before the account turns read-only, in place of the platform default. Set by the operator.</summary>
+    public int? GraceDaysOverride { get; set; }
 
     /// <summary>Suspended and cancelled tenants can read and export, but not change anything.</summary>
     public bool IsReadOnly => Status is SubscriptionStatus.Suspended or SubscriptionStatus.Cancelled;

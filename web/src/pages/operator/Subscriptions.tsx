@@ -4,11 +4,12 @@ import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
 import { featureLabel, priceLine, type PlanView } from '../../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../../components/ui'
+import { Link } from 'react-router-dom'
 import { usePlans, type InvoiceRow } from './shared'
 
 export default function SubscriptionsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'invoices' | 'plans'>('invoices')
+  const [tab, setTab] = useState<'subscriptions' | 'invoices' | 'plans'>('subscriptions')
   const qc = useQueryClient()
   const run = useMutation({ mutationFn: () => api.post<Record<string, number>>('/api/platform/billing/run'), onSuccess: () => qc.invalidateQueries() })
   return (
@@ -18,7 +19,8 @@ export default function SubscriptionsPage() {
       </PageHead>
       <ErrorBox error={run.error} />
       {run.data && <div className="alert ok">Billing run: {Object.entries(run.data).map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()} ${v}`).join(', ')}.</div>}
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'invoices', label: 'Invoices' }, { id: 'plans', label: 'Plans & prices' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'subscriptions', label: 'Subscriptions' }, { id: 'invoices', label: 'Invoices' }, { id: 'plans', label: 'Plans & prices' }]} />
+      {tab === 'subscriptions' && <SubscriptionList />}
       {tab === 'invoices' && <Invoices />}
       {tab === 'plans' && <Plans />}
     </>
@@ -138,5 +140,34 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
         <button className="btn primary" disabled={save.isPending}>Save plan</button>
       </form>
     </Modal>
+  )
+}
+
+type SubscriptionRow = {
+  tenantId: string; name: string; slug: string; plan: string; status: string; trialEndsOn?: string; currentPeriodStart?: string; currentPeriodEnd?: string
+  cancelAtPeriodEnd: boolean; suspensionReason?: string; graceDays: number; customGrace: boolean; nextDate?: string
+}
+
+/** Every customer's commercial position, soonest decision first. */
+function SubscriptionList() {
+  const [status, setStatus] = useState('')
+  const q = useQuery({ queryKey: ['platform-subscriptions', status], queryFn: () => api.get<SubscriptionRow[]>(`/api/platform/subscriptions?status=${status}`) })
+  return (
+    <div className="card">
+      <div className="toolbar"><select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
+        <option value="">All statuses</option>{['Trialing', 'Active', 'PastDue', 'Suspended', 'Cancelled'].map(s => <option key={s} value={s}>{s === 'PastDue' ? 'Past due' : s}</option>)}
+      </select></div>
+      <ErrorBox error={q.error} />
+      {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No subscriptions.</Empty> : <div className="table-wrap"><table>
+        <thead><tr><th>Organisation</th><th>Plan</th><th>Status</th><th>Next</th><th>Payment terms</th></tr></thead>
+        <tbody>{q.data.map(s => <tr key={s.tenantId}>
+          <td><Link to={`/operator/organisations/${s.tenantId}`}>{s.name}</Link><div className="mono small muted">{s.slug}</div></td>
+          <td>{s.plan}</td>
+          <td><Badge status={s.status} />{s.suspensionReason && <div className="small muted">{s.suspensionReason}</div>}</td>
+          <td>{!s.nextDate ? '—' : s.status === 'Trialing' ? <>Trial ends {fmt.date(s.nextDate)}</> : <>{s.cancelAtPeriodEnd ? 'Ends' : 'Renews'} {fmt.date(s.nextDate)}</>}</td>
+          <td>{s.graceDays} days' grace{s.customGrace && <span className="small muted"> (agreed)</span>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    </div>
   )
 }

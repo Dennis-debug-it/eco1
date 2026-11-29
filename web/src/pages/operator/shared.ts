@@ -34,12 +34,13 @@ export type TenantDetail = {
   onboarding: { key: string; label: string; done: boolean }[]
   jurisdictions: { code: string; name: string; currency: string }[]
   migration?: { inMigration: boolean; migrationStartedAt?: string; goLiveSignedAt?: string; goLiveSignedBy?: string; goLiveFrom?: string }
-  subscription?: { status: string; trialEndsOn?: string; activatedAt?: string; currentPeriodStart?: string; currentPeriodEnd?: string; cancelAtPeriodEnd: boolean; suspensionReason?: string; inTrialStage?: boolean; billingName?: string; billingEmail?: string; billingTaxPin?: string } | null
+  subscription?: { status: string; trialEndsOn?: string; activatedAt?: string; currentPeriodStart?: string; currentPeriodEnd?: string; cancelAtPeriodEnd: boolean; suspensionReason?: string; inTrialStage?: boolean; billingName?: string; billingEmail?: string; billingTaxPin?: string; graceDaysOverride?: number | null } | null
   /** The full plan with prices for billing roles; only id, code and name otherwise. */
   plan?: (Partial<PlanView> & { code: string; name: string }) | null
   usage: { employees: number; legalEntities: number; users: number; payrollRuns: number }
   administrators: { email: string; displayName: string; lastLoginAt?: string; mfaEnabled: boolean; emailVerified: boolean }[]
   invoices: { id: string; number: string; periodStart: string; periodEnd: string; total: number; amountPaid: number; status: string; dueOn: string; currency: string }[]
+  payments: { id: string; invoiceId: string; amount: number; method: string; reference: string; receivedAt: string }[]
   history: { action: string; actorName?: string; occurredAt: string; details?: string }[]
 }
 export type PlanRow = { plan: PlanView; subscribers: number }

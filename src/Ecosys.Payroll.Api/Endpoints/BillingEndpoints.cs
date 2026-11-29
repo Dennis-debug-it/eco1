@@ -25,6 +25,7 @@ public static class BillingEndpoints
     public static void MapBilling(this RouteGroupBuilder api)
     {
         var g = api.MapGroup("/billing").RequireAuthorization();
+        g.MapCustomerReceipts();
 
         // Drives the banner and which modules the app shows. No amounts.
         g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PayrollDbContext db, CancellationToken ct) =>
