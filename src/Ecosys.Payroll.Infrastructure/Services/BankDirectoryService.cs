@@ -102,6 +102,21 @@ public sealed class BankDirectoryService(PayrollDbContext db, ITenantContext ten
     }
 
     /// <summary>
+    /// Takes a bank out of the list (merged, closed) or puts it back. Accounts already saved keep their details; new
+    /// entries can't pick a retired bank. Nothing is deleted.
+    /// </summary>
+    public async Task SetBankActiveAsync(string code, bool active, bool platform, CancellationToken ct = default)
+    {
+        if (!platform) tenant.Require(Permissions.OrganisationManage);
+        var owner = Owner(platform);
+        var row = await db.BankDirectoryBanks.IgnoreQueryFilters().FirstOrDefaultAsync(b => b.Code == code && b.TenantId == owner && !b.IsDeleted, ct)
+            ?? throw new DomainException($"Bank code '{code}' isn't in the directory.", "VALIDATION");
+        row.IsActive = active;
+        audit.Record(active ? "bank_directory.bank.reinstated" : "bank_directory.bank.retired", nameof(BankDirectoryBank), row.Id, new { code, platform });
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
     /// Imports branches from CSV lines of <c>bank code, branch code, branch name</c> (a header row is skipped), as
     /// published in the bankers' association list. Existing rows are renamed; nothing is deleted.
     /// </summary>
