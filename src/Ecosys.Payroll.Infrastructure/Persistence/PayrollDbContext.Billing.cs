@@ -17,6 +17,7 @@ public partial class PayrollDbContext
     public DbSet<VatRateVersion> VatRateVersions => Set<VatRateVersion>();
     public DbSet<Domain.Identity.SupportAccessGrant> SupportAccessGrants => Set<Domain.Identity.SupportAccessGrant>();
     public DbSet<Domain.Organisation.Announcement> Announcements => Set<Domain.Organisation.Announcement>();
+    public DbSet<Domain.Organisation.PlatformAlert> PlatformAlerts => Set<Domain.Organisation.PlatformAlert>();
     public DbSet<TenantUsageSnapshot> TenantUsageSnapshots => Set<TenantUsageSnapshot>();
     public DbSet<ApiCallCount> ApiCallCounts => Set<ApiCallCount>();
     public DbSet<Domain.Identity.SupportTicket> SupportTickets => Set<Domain.Identity.SupportTicket>();
@@ -74,6 +75,12 @@ public partial class PayrollDbContext
             e.Property(x => x.PlanCodes).HasColumnType("jsonb");
             e.Property(x => x.TenantIds).HasColumnType("jsonb");
             e.HasIndex(x => new { x.Status, x.StartsAt });
+        });
+        b.Entity<Domain.Organisation.PlatformAlert>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => x.Key).IsUnique();
+            e.HasIndex(x => new { x.AcknowledgedAt, x.LastSeenAt });
         });
         TenantEntity<TenantUsageSnapshot>(b, e => { e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique(); e.HasIndex(x => x.Day); });
         TenantEntity<ApiCallCount>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());

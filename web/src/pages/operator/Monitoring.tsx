@@ -1,8 +1,9 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
-import { Badge, Empty, ErrorBox, Loading, PageHead, Stat } from '../../components/ui'
+import { Badge, Empty, ErrorBox, Loading, PageHead, ReasonDialog, Stat } from '../../components/ui'
 
 type Job = {
   job: string; name: string; enabled: boolean; paused: boolean; lastStartedAt?: string; lastSucceededAt?: string; lastFailedAt?: string
@@ -28,6 +29,47 @@ const age = (iso?: string) => {
   return m < 1 ? 'just now' : m < 120 ? `${m} min` : `${Math.round(m / 60)} h`
 }
 
+type Alert = {
+  id: string; kind: string; kindLabel: string; severity: 'Info' | 'Warning' | 'Critical'; title: string; detail?: string; occurrences: number
+  firstSeenAt: string; lastSeenAt: string; acknowledgedAt?: string; acknowledgedByName?: string; acknowledgementNote?: string; tenantId?: string; organisation?: string
+}
+const tone = { Info: 'Open', Warning: 'Warning', Critical: 'Error' } as const
+
+/** Unusual activity the platform noticed: failed sign-ins, bank-account changes, exports, API spikes, unmatched payments. */
+function Alerts() {
+  const qc = useQueryClient()
+  const [all, setAll] = useState(false)
+  const [ack, setAck] = useState<Alert | null>(null)
+  const q = useQuery({ queryKey: ['platform-alerts', all], queryFn: () => api.get<Alert[]>(`/api/platform/alerts${all ? '?all=true' : ''}`), refetchInterval: 60_000 })
+  const scan = useMutation({ mutationFn: () => api.post('/api/platform/alerts/scan'), onSuccess: () => qc.invalidateQueries({ queryKey: ['platform-alerts'] }) })
+  const open = (q.data ?? []).filter(a => !a.acknowledgedAt)
+  return (
+    <div className="card" style={open.some(a => a.severity === 'Critical') ? { borderColor: 'var(--danger)' } : undefined}>
+      <h3>Unusual activity</h3>
+      <div className="toolbar">
+        <label className="small"><input type="checkbox" checked={all} onChange={e => setAll(e.target.checked)} /> Include acknowledged</label>
+        <button className="btn sm" disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? 'Checking…' : 'Check now'}</button>
+        <span className="small muted">Checked every ten minutes. New warnings are emailed to administrators and operations staff.</span>
+      </div>
+      <ErrorBox error={q.error ?? scan.error} />
+      {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>Nothing unusual.</Empty> : <div className="table-wrap"><table>
+        <thead><tr><th>Seen</th><th>Alert</th><th>Organisation</th><th>Status</th><th /></tr></thead>
+        <tbody>{q.data.map(a => <tr key={a.id}>
+          <td>{fmt.dateTime(a.lastSeenAt)}{a.occurrences > 1 && <div className="small muted">Seen again {a.occurrences - 1}× since {fmt.dateTime(a.firstSeenAt)}</div>}</td>
+          <td><Badge status={tone[a.severity]}>{a.severity}</Badge> <b>{a.title}</b><div className="small">{a.detail}</div></td>
+          <td>{a.tenantId && a.organisation ? <Link to={`/operator/organisations/${a.tenantId}`}>{a.organisation}</Link> : '—'}</td>
+          <td>{a.acknowledgedAt ? <span className="small">Acknowledged by {a.acknowledgedByName}, {fmt.dateTime(a.acknowledgedAt)}{a.acknowledgementNote && <>: <i>{a.acknowledgementNote}</i></>}</span> : <Badge status="Pending">Open</Badge>}</td>
+          <td>{!a.acknowledgedAt && <button className="btn sm" onClick={() => setAck(a)}>Acknowledge</button>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {ack && <ReasonDialog title={`Acknowledge: ${ack.title}`} label={ack.severity === 'Critical' ? 'What you found or did' : 'Note (optional)'} required={ack.severity === 'Critical'} confirmLabel="Acknowledge"
+        onClose={() => setAck(null)} onConfirm={async note => { await api.post(`/api/platform/alerts/${ack.id}/acknowledge`, { note }); setAck(null); qc.invalidateQueries({ queryKey: ['platform-alerts'] }); qc.invalidateQueries({ queryKey: ['platform-overview'] }) }}>
+        <p className="small">{ack.detail}</p>
+      </ReasonDialog>}
+    </div>
+  )
+}
+
 export default function MonitoringPage() {
   const { can } = useAuth()
   const qc = useQueryClient()
@@ -51,7 +93,9 @@ export default function MonitoringPage() {
       </div>}
       {b.configured && b.encrypted === false && b.lastSuccessAt && <div className="alert warn">Backups are not encrypted: set BACKUP_PASSPHRASE on the server.</div>}
 
-      <div className="card">
+      <Alerts />
+
+      <div className="card" style={{ marginTop: 16 }}>
         <h3>Background jobs</h3>
         <div className="table-wrap"><table>
           <thead><tr><th>Job</th><th>State</th><th>Last success</th><th>Last failure</th><th>Last result</th><th className="num">Runs</th><th /></tr></thead>

@@ -186,7 +186,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm payroll
 | Trial ends | With billing details: the subscription starts. Without them: the account becomes read-only until they are added. |
 | Each month | When a period ends, an invoice is issued: base fee, plus each employee above the plan's allowance, plus VAT. Employees on the books (active, on leave or suspended) are counted on the day of issue. VAT is the rate in force on the issue date (Reference data → VAT on invoices). |
 | Quarterly or annual | Offered when the plan sets a quarterly or annual discount (0% offers it without one). The base fee for the whole term, less the discount, is invoiced in advance when the term starts. Employees above the allowance are still invoiced monthly in arrears; a month with none above it gets no invoice. A change of interval applies at the next renewal, and customers can't change plan mid-term (operators can, without proration). |
-| Unpaid | After the due date (`SAAS_INVOICE_DUE_DAYS`) the account is past due but fully usable. After `SAAS_GRACE_DAYS` more it becomes read-only. |
+| Unpaid | A reminder goes 3 days before the due date. After the due date (`SAAS_INVOICE_DUE_DAYS`) the account is past due but fully usable. A final notice goes 2 days before it becomes read-only, `SAAS_GRACE_DAYS` after the due date. Both reminder timings are set under Platform configuration (0 switches one off). |
 | Paid | Record the payment in the console (Invoices → Record payment). The account reopens as soon as nothing is overdue. |
 | Cancelled | Takes effect at the end of the paid period (for quarterly and annual billing, the end of the prepaid term), with a final invoice. The account is then read-only. Nothing is refunded. |
 
@@ -218,6 +218,20 @@ Bank transfers and cheques are still recorded by hand (Invoices → Record payme
 - the reasons customers gave for leaving
 
 Operations staff see the counts; revenue needs billing access.
+
+### Unusual-activity alerts
+
+Every ten minutes the platform looks for activity worth a second look and lists it under System monitoring → Unusual activity:
+
+| Alert | Raised when (per organisation, last hour) | Severity |
+|---|---|---|
+| Failed sign-ins | 20 or more failed sign-ins or verification codes | Warning (Critical for the operator console) |
+| Bank account changes | One person adds or changes 5 or more employees' bank accounts | Critical |
+| Exports and downloads | One person exports reports or downloads payslips 40 or more times | Warning |
+| Public API spike | Today's calls are over 5 times the 14-day average, and over 2,000 | Warning |
+| Unmatched M-Pesa payments | A payment has waited more than 24 hours to be matched | Info |
+
+New warnings and critical alerts are emailed to platform administrators and operations staff. The same situation on the same day stays one alert. Acknowledge each alert once you have looked into it; a critical alert needs a note saying what you found. Thresholds are `Alerts__*` settings (for example `Alerts__BankChangesPerHour`); `Alerts__Enabled=false` stops the scan.
 
 ### Operator roles
 

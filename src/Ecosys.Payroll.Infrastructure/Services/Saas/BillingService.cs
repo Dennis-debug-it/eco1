@@ -134,7 +134,52 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             }
         }
         await db.SaveChangesAsync(ct);
+        reminders += await RemindAsync(subs, today, ct);
         return new BillingCycleResult(converted, expired, issued, pastDue, suspended, cancelled, reminders);
+    }
+
+    /// <summary>
+    /// Reminders on top of the invoice, past-due and read-only messages: one a few days before the due date, and a final
+    /// notice a few days before an overdue account becomes read-only. Each goes once per invoice.
+    /// </summary>
+    private async Task<int> RemindAsync(List<Subscription> subs, DateOnly today, CancellationToken ct)
+    {
+        int sent = 0;
+        var before = _options.PaymentReminderDays; var final = _options.FinalNoticeDays;
+        if (before <= 0 && final <= 0) return 0;
+        var open = await db.SubscriptionInvoices.Where(i => i.Status == InvoiceStatus.Open && i.Total > i.AmountPaid).OrderBy(i => i.DueOn).ToListAsync(ct);
+        foreach (var inv in open)
+        {
+            var sub = subs.FirstOrDefault(s => s.Id == inv.SubscriptionId);
+            if (sub is null || sub.Status is not (SubscriptionStatus.Active or SubscriptionStatus.PastDue)) continue;
+            var link = $"You can pay from {PortalUrl}/billing. {_options.PaymentInstructions}";
+            // Not on the day it was issued: the invoice email has just gone.
+            if (before > 0 && inv.IssuedOn < today && inv.DueOn >= today && inv.DueOn <= today.AddDays(before))
+            {
+                var subject = $"Reminder: invoice {inv.Number} is due on {inv.DueOn:d MMM yyyy}";
+                if (!await AlreadyNotifiedAsync(sub, "billing.invoice.reminder", subject, ct))
+                {
+                    await NotifyAsync(sub, "billing.invoice.reminder", subject,
+                        $"Invoice {inv.Number} ({inv.Currency} {inv.Balance:N2}) is due on {inv.DueOn:d MMM yyyy}. {link} If you have already paid, thank you, and please ignore this reminder.", ct);
+                    sent++;
+                }
+            }
+            // The cycle makes the account read-only once the oldest overdue invoice is more than the grace period past due.
+            var readOnlyOn = inv.DueOn.AddDays((sub.GraceDaysOverride ?? _options.GraceDays) + 1);
+            if (final > 0 && inv.DueOn < today && readOnlyOn > today && readOnlyOn <= today.AddDays(final))
+            {
+                var subject = $"Final notice: invoice {inv.Number} is overdue";
+                if (!await AlreadyNotifiedAsync(sub, "billing.final_notice", subject, ct))
+                {
+                    await NotifyAsync(sub, "billing.final_notice", subject,
+                        $"Invoice {inv.Number} ({inv.Currency} {inv.Balance:N2}) was due on {inv.DueOn:d MMM yyyy} and is still unpaid. Unless it is paid, your account becomes read-only on {readOnlyOn:d MMM yyyy}: you can still sign in and export, but not run payroll. {link}", ct);
+                    Audit(sub.TenantId, "billing.final_notice", sub.Id, new { inv.Number, readOnlyOn });
+                    sent++;
+                }
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        return sent;
     }
 
     /// <summary>

@@ -24,6 +24,7 @@ function Dashboard({ o }: { o: Overview }) {
     { n: a.pastDue, text: 'subscriptions past due', to: '/operator/organisations?status=PastDue' },
     { n: a.trialsEndingThisWeek, text: 'trials ending this week', to: '/operator/organisations?status=Trialing' },
     { n: a.signInBlocked, text: 'organisations with sign-in blocked', to: '/operator/organisations' },
+    { n: a.openAlerts ?? 0, text: 'unusual-activity alerts to look at', to: '/operator/monitoring' },
   ].filter(x => x.n > 0)
   return (
     <>

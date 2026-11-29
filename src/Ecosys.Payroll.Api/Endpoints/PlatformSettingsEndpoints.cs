@@ -12,7 +12,8 @@ namespace Ecosys.Payroll.Api.Endpoints;
 
 /// <summary>Empty (null) fields use the server configuration.</summary>
 public sealed record PlatformSettingsBody(bool? SignupEnabled, bool? RequireEmailVerification, int? TrialDays, int? GraceDays, int? InvoiceDueDays,
-    string? DefaultPlan, string? SellerName, string? SellerTaxPin, string? SellerAddress, string? PaymentInstructions, string? SupportEmail, int? DataRetentionDays = null);
+    string? DefaultPlan, string? SellerName, string? SellerTaxPin, string? SellerAddress, string? PaymentInstructions, string? SupportEmail, int? DataRetentionDays = null,
+    int? PaymentReminderDays = null, int? FinalNoticeDays = null);
 public sealed record MaintenanceBody(bool On, string? Message);
 
 /// <summary>Platform configuration: what the console can change, what only the server configuration sets, and maintenance mode.</summary>
@@ -34,9 +35,9 @@ public static partial class PlatformEndpoints
                 stored = row is null ? null : new
                 {
                     row.SignupEnabled, row.RequireEmailVerification, row.TrialDays, row.GraceDays, row.InvoiceDueDays, row.DefaultPlan,
-                    row.SellerName, row.SellerTaxPin, row.SellerAddress, row.PaymentInstructions, row.SupportEmail, row.DataRetentionDays, row.UpdatedAt,
+                    row.SellerName, row.SellerTaxPin, row.SellerAddress, row.PaymentInstructions, row.SupportEmail, row.DataRetentionDays, row.PaymentReminderDays, row.FinalNoticeDays, row.UpdatedAt,
                 },
-                defaults = new { b.SignupEnabled, b.RequireEmailVerification, b.TrialDays, b.GraceDays, b.InvoiceDueDays, b.DefaultPlan, b.SellerName, b.SellerTaxPin, b.SellerAddress, b.PaymentInstructions, b.SupportEmail, DataRetentionDays = DataRetention.DefaultDays },
+                defaults = new { b.SignupEnabled, b.RequireEmailVerification, b.TrialDays, b.GraceDays, b.InvoiceDueDays, b.DefaultPlan, b.SellerName, b.SellerTaxPin, b.SellerAddress, b.PaymentInstructions, b.SupportEmail, DataRetentionDays = DataRetention.DefaultDays, b.PaymentReminderDays, b.FinalNoticeDays },
                 maintenance = settings.Maintenance(),
                 // Set only in the server configuration.
                 fixedSettings = new
@@ -61,6 +62,8 @@ public static partial class PlatformEndpoints
             if (b.TrialDays is < 1 or > 90) throw new DomainException("A trial is 1 to 90 days.", "VALIDATION");
             if (b.GraceDays is < 0 or > 90) throw new DomainException("Grace is 0 to 90 days.", "VALIDATION");
             if (b.DataRetentionDays is < 30 or > 3650) throw new DomainException("Keep records 30 to 3,650 days after an organisation leaves.", "VALIDATION");
+            if (b.PaymentReminderDays is < 0 or > 30) throw new DomainException("Remind 0 to 30 days before the due date (0: no reminder).", "VALIDATION");
+            if (b.FinalNoticeDays is < 0 or > 30) throw new DomainException("Send the final notice 0 to 30 days before read-only (0: none).", "VALIDATION");
             if (b.InvoiceDueDays is < 1 or > 90) throw new DomainException("Invoices fall due 1 to 90 days after issue.", "VALIDATION");
             if (!string.IsNullOrWhiteSpace(b.SupportEmail) && !b.SupportEmail.Contains('@')) throw new DomainException("Enter a valid support email.", "VALIDATION");
             var pin = string.IsNullOrWhiteSpace(b.SellerTaxPin) ? null : KenyaIdentifiers.NormalisePin(b.SellerTaxPin);
@@ -74,7 +77,7 @@ public static partial class PlatformEndpoints
             row.SignupEnabled = b.SignupEnabled; row.RequireEmailVerification = b.RequireEmailVerification; row.TrialDays = b.TrialDays;
             row.GraceDays = b.GraceDays; row.InvoiceDueDays = b.InvoiceDueDays; row.DefaultPlan = plan; row.SellerName = Clean(b.SellerName);
             row.SellerTaxPin = pin; row.SellerAddress = Clean(b.SellerAddress); row.PaymentInstructions = Clean(b.PaymentInstructions); row.SupportEmail = Clean(b.SupportEmail);
-            row.DataRetentionDays = b.DataRetentionDays;
+            row.DataRetentionDays = b.DataRetentionDays; row.PaymentReminderDays = b.PaymentReminderDays; row.FinalNoticeDays = b.FinalNoticeDays;
             row.UpdatedAt = DateTimeOffset.UtcNow; row.UpdatedBy = ctx.UserId;
             OperatorAudit(db, ctx, "platform.settings.updated", new { before, after = Snapshot(row) });
             await db.SaveChangesAsync(ct);
@@ -107,7 +110,7 @@ public static partial class PlatformEndpoints
 
     private static object Snapshot(PlatformSettings r) => new
     {
-        r.SignupEnabled, r.RequireEmailVerification, r.TrialDays, r.GraceDays, r.InvoiceDueDays, r.DefaultPlan, r.SellerName, r.SellerTaxPin, r.SellerAddress, r.PaymentInstructions, r.SupportEmail, r.DataRetentionDays,
+        r.SignupEnabled, r.RequireEmailVerification, r.TrialDays, r.GraceDays, r.InvoiceDueDays, r.DefaultPlan, r.SellerName, r.SellerTaxPin, r.SellerAddress, r.PaymentInstructions, r.SupportEmail, r.DataRetentionDays, r.PaymentReminderDays, r.FinalNoticeDays,
     };
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

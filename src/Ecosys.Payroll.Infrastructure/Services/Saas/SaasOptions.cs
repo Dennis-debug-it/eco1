@@ -17,6 +17,10 @@ public sealed record SaasOptions
     /// <summary>Days after an invoice's due date before the account becomes read-only.</summary>
     public int GraceDays { get; init; } = 7;
     public int InvoiceDueDays { get; init; } = 14;
+    /// <summary>Days before an invoice's due date to remind the customer. 0: no reminder.</summary>
+    public int PaymentReminderDays { get; init; } = 3;
+    /// <summary>Days before an overdue account becomes read-only to send a final notice. 0: none.</summary>
+    public int FinalNoticeDays { get; init; } = 2;
     /// <summary>VAT charged on subscription invoices (Kenya standard rate 16% under the VAT Act 2013). Recorded on each invoice.</summary>
     public decimal VatRate { get; init; } = 0.16m;
     /// <summary>Plan offered by default on the sign-up page.</summary>

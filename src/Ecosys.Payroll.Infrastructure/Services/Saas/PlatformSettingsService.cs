@@ -55,6 +55,8 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
             TrialDays = r.TrialDays ?? o.TrialDays,
             GraceDays = r.GraceDays ?? o.GraceDays,
             InvoiceDueDays = r.InvoiceDueDays ?? o.InvoiceDueDays,
+            PaymentReminderDays = r.PaymentReminderDays ?? o.PaymentReminderDays,
+            FinalNoticeDays = r.FinalNoticeDays ?? o.FinalNoticeDays,
             DefaultPlan = Text(r.DefaultPlan) ?? o.DefaultPlan,
             SellerName = Text(r.SellerName) ?? o.SellerName,
             SellerTaxPin = Text(r.SellerTaxPin) ?? o.SellerTaxPin,

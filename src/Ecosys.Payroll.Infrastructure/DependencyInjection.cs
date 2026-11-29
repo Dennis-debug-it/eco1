@@ -101,6 +101,9 @@ public static class DependencyInjection
         services.AddHttpClient<Services.Saas.IMpesaClient, Services.Saas.DarajaClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddScoped<Services.Saas.MpesaService>();
         if (config.GetValue("Usage:Enabled", true)) services.AddHostedService<Services.Saas.UsageJob>();
+        services.AddSingleton(Services.Saas.AlertThresholds.From(config));
+        services.AddScoped<Services.Saas.ActivityAlertService>();
+        if (config.GetValue("Alerts:Enabled", true)) services.AddHostedService<Services.Saas.ActivityAlertJob>();
         services.AddScoped(sp => sp.GetRequiredService<Services.Saas.PlatformSettingsService>().Current());
         if (saas.Enabled && config.GetValue("Saas:BillingJobEnabled", true)) services.AddHostedService<Services.Saas.BillingJob>();
         services.AddSingleton<Services.Hr.HrReminderJob>();

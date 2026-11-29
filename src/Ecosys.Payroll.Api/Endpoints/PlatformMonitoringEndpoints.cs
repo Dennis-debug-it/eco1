@@ -14,6 +14,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ecosys.Payroll.Api.Endpoints;
 
+public sealed record AlertAcknowledgeBody(string? Note);
+
 /// <summary>
 /// System monitoring: database, response times and errors, background jobs, delivery queues, storage and backups.
 /// Figures about this server instance (requests, jobs) cover only the instance that answers.
@@ -22,6 +24,41 @@ public static partial class PlatformEndpoints
 {
     private static void MapMonitoring(this RouteGroupBuilder g)
     {
+        // Unusual activity the platform noticed (ActivityAlertService). Names organisations and people; never pay figures.
+        g.MapGet("/alerts", async (bool? all, PayrollDbContext db, CancellationToken ct) =>
+        {
+            var q = db.PlatformAlerts.AsQueryable();
+            if (all != true) q = q.Where(a => a.AcknowledgedAt == null);
+            var rows = await q.OrderByDescending(a => a.AcknowledgedAt == null).ThenByDescending(a => a.Severity).ThenByDescending(a => a.LastSeenAt).Take(200).ToListAsync(ct);
+            var ids = rows.Where(r => r.TenantId != null).Select(r => r.TenantId!.Value).Distinct().ToList();
+            var names = await db.Tenants.Where(t => ids.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => new { t.Name, t.Slug }, ct);
+            return Results.Ok(rows.Select(a => new
+            {
+                a.Id, a.Kind, kindLabel = ActivityAlertService.Kinds.GetValueOrDefault(a.Kind, a.Kind), severity = a.Severity.ToString(), a.Title, a.Detail, a.Occurrences,
+                a.FirstSeenAt, a.LastSeenAt, a.AcknowledgedAt, a.AcknowledgedByName, a.AcknowledgementNote, a.TenantId,
+                organisation = a.TenantId is { } t && names.TryGetValue(t, out var n) ? n.Name : null,
+            }));
+        }).Need(PlatformPermissions.MonitorRead);
+
+        g.MapPost("/alerts/{id:guid}/acknowledge", async (Guid id, AlertAcknowledgeBody b, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            var a = await db.PlatformAlerts.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(PlatformAlert), id);
+            if (a.AcknowledgedAt is not null) throw new InvalidStateException("Someone has already acknowledged this alert.");
+            if (a.Severity == AlertSeverity.Critical && string.IsNullOrWhiteSpace(b.Note)) throw new DomainException("Say what you found or did: this alert is critical.", "VALIDATION");
+            a.AcknowledgedAt = DateTimeOffset.UtcNow; a.AcknowledgedByName = ctx.UserName; a.AcknowledgementNote = string.IsNullOrWhiteSpace(b.Note) ? null : b.Note.Trim();
+            db.PayrollAuditLogs.Add(new PayrollAuditLog
+            {
+                TenantId = ctx.RequireTenant(), ActorId = ctx.UserId, ActorName = ctx.UserName, Action = "platform.alert.acknowledged", EntityType = nameof(PlatformAlert), EntityId = a.Id,
+                IpAddress = ctx.IpAddress, Details = JsonSerializer.Serialize(new { a.Kind, a.Title, note = a.AcknowledgementNote }, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            });
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).Need(PlatformPermissions.MonitorRead);
+
+        // The job scans every ten minutes; this is for checking now.
+        g.MapPost("/alerts/scan", async (ActivityAlertService alerts, CancellationToken ct) => Results.Ok(new { alerts = await alerts.ScanAsync(DateTimeOffset.UtcNow, ct) }))
+            .Need(PlatformPermissions.MonitorRead);
+
         g.MapGet("/health", async (PayrollDbContext db, JobMonitor jobs, RequestMetrics metrics, IConfiguration config, IWebHostEnvironment env, CancellationToken ct) =>
         {
             var now = DateTimeOffset.UtcNow;
@@ -48,6 +85,7 @@ public static partial class PlatformEndpoints
             if (config.GetValue("Notifications:Enabled", true)) { enabled.Add(JobMonitor.Notifications); enabled.Add(JobMonitor.HrReminders); }
             if (config.GetValue("Integrations:WebhooksEnabled", true)) enabled.Add(JobMonitor.Webhooks);
             if (config.GetValue("Usage:Enabled", true)) enabled.Add(JobMonitor.Usage);
+            if (config.GetValue("Alerts:Enabled", true)) enabled.Add(JobMonitor.Alerts);
 
             return Results.Ok(new
             {

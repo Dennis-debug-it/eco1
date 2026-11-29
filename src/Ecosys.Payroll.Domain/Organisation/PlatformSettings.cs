@@ -16,6 +16,8 @@ public class PlatformSettings : Entity
     public int? TrialDays { get; set; }
     public int? GraceDays { get; set; }
     public int? InvoiceDueDays { get; set; }
+    public int? PaymentReminderDays { get; set; }
+    public int? FinalNoticeDays { get; set; }
     public string? DefaultPlan { get; set; }
     public string? SellerName { get; set; }
     public string? SellerTaxPin { get; set; }

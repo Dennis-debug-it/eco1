@@ -7,7 +7,7 @@ export type Overview = {
   saas: boolean; tenants: number; managed: number; byStatus: Record<string, number>; mrrExVat: number | null; currency: string
   openBalance: number | null; overdueBalance: number | null; trialsEndingThisWeek: number; signupsLast30Days: number; employeesUnderManagement: number
   users: { total: number; activeLast30Days: number }
-  attention: { trialsEndingThisWeek: number; pastDue: number; readOnly: number; signInBlocked: number; overdueInvoices: number | null; total: number }
+  attention: { trialsEndingThisWeek: number; pastDue: number; readOnly: number; signInBlocked: number; overdueInvoices: number | null; openAlerts?: number; total: number }
   pendingActions: number
   renewalsDue: { tenantId: string; name: string; plan: string; periodEnd: string; cancelAtPeriodEnd: boolean; status: string }[] | null
   recentSignups: { id: string; name: string; slug: string; createdAt: string; status: string }[]

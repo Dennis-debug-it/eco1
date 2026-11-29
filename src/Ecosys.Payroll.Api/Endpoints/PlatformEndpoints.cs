@@ -67,7 +67,8 @@ public static partial class PlatformEndpoints
                 PastDue: subs.Count(s => s.Status == SubscriptionStatus.PastDue),
                 ReadOnly: subs.Count(s => s.IsReadOnly && !s.InTrialStage),
                 SignInBlocked: await db.Tenants.CountAsync(t => !t.IsActive && t.ArchivedAt == null && t.Slug != PlatformAdminProvisioner.PlatformSlug, ct),
-                OverdueInvoices: money ? open.Count(i => i.DueOn < today) : null);
+                OverdueInvoices: money ? open.Count(i => i.DueOn < today) : null,
+                OpenAlerts: await db.PlatformAlerts.CountAsync(a => a.AcknowledgedAt == null && a.Severity != AlertSeverity.Info, ct));
             return Results.Ok(new
             {
                 saas = options.Enabled,
@@ -294,9 +295,9 @@ public static partial class PlatformEndpoints
     public sealed record AccessBody(bool Enabled, string? Reason);
 
     /// <summary>Things an operator should look at. <see cref="OverdueInvoices"/> is null without billing rights.</summary>
-    public sealed record Attention(int TrialsEndingThisWeek, int PastDue, int ReadOnly, int SignInBlocked, int? OverdueInvoices)
+    public sealed record Attention(int TrialsEndingThisWeek, int PastDue, int ReadOnly, int SignInBlocked, int? OverdueInvoices, int OpenAlerts = 0)
     {
-        public int Total => TrialsEndingThisWeek + PastDue + SignInBlocked + (OverdueInvoices ?? 0);
+        public int Total => TrialsEndingThisWeek + PastDue + SignInBlocked + (OverdueInvoices ?? 0) + OpenAlerts;
     }
 
     /// <summary>People who can sign in to customer organisations (operators excluded).</summary>
