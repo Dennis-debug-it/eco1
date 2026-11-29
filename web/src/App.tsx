@@ -150,7 +150,10 @@ export default function App() {
       {!menu.docked && menu.wide && !menu.open && <div className="menu-edge" aria-hidden onMouseEnter={menu.edgeEnter} onMouseLeave={menu.edgeLeave} />}
       {!menu.docked && menu.open && <div className="menu-backdrop" aria-hidden onClick={menu.close} onMouseEnter={() => { if (menu.byHover) menu.close() }} />}
       <aside className="sidebar" id="main-menu" inert={!menu.docked && !menu.open} onMouseLeave={() => { if (menu.wide && !menu.docked) menu.close() }}>
-        <div className="brand"><div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div></div>
+        <div className="brand">
+          <div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div>
+          {menu.wide && <PinButton pinned={menu.pinned} onToggle={() => menu.setPinned(!menu.pinned)} />}
+        </div>
         <nav className="nav" aria-label="Main">
           {nav.filter(n => n.show).map((n, i, arr) => (
             <div key={n.to}>
@@ -164,7 +167,6 @@ export default function App() {
           {user.roles.map(r => roleLabel[r] ?? r).join(', ')}
           <div className="actions" style={{ marginTop: 8 }}>
             <button className="btn sm" onClick={logout}>Sign out</button>
-            {menu.wide && <button className="btn sm" onClick={() => menu.setPinned(!menu.pinned)} title={menu.pinned ? 'Hide the menu until you point at the left edge or press ☰' : 'Show the menu all the time'}>{menu.pinned ? 'Auto-hide menu' : 'Keep menu open'}</button>}
           </div>
         </div>
       </aside>
@@ -239,4 +241,17 @@ function SubscriptionBanner({ status: b, admin }: { status: BillingStatus; admin
   if (b.status === 'Trialing' && !b.activated && (b.trialDaysLeft ?? 99) <= 7) return <div className="alert info" role="status">Your free trial ends in {b.trialDaysLeft} day{b.trialDaysLeft === 1 ? '' : 's'}. Add billing details to keep going.{link}</div>
   if (b.cancelAtPeriodEnd) return <div className="alert warn" role="status">Your subscription is set to end at the close of this billing period.{link}</div>
   return null
+}
+
+/** Pins the menu open (stops it auto-hiding), or unpins it so it slides away until you point at the left edge or press ☰. */
+function PinButton({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
+  const label = pinned ? 'Unpin menu: hide it until I point at the left edge' : 'Pin menu: keep it open'
+  return (
+    <button type="button" className={`pin-btn${pinned ? ' pinned' : ''}`} onClick={onToggle} aria-pressed={pinned} aria-label={label} title={label}>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" />
+        <path d="M12 15v6" fill="none" />
+      </svg>
+    </button>
+  )
 }
