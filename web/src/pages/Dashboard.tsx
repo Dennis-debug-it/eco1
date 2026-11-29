@@ -10,6 +10,7 @@ export default function DashboardPage() {
   if (q.error) return <ErrorBox error={q.error} />
   const d = q.data!
   const statusOrder = ['Draft', 'Prepared', 'Calculated', 'UnderReview', 'Approved', 'PaymentProcessing', 'Paid', 'Finalised', 'Rejected', 'Reversed']
+  const pay = d.payVisible !== false // pay figures need salary access; headcounts and progress don't
   const byStatus = statusOrder.map(s => ({ s, n: d.runsByStatus.find(x => x.status === s)?.count ?? 0 })).filter(x => x.n > 0)
 
   return (
@@ -17,9 +18,11 @@ export default function DashboardPage() {
       <PageHead title="Dashboard" sub="Latest approved payroll and workforce overview" />
       <div className="grid c4">
         <Stat label="Total employees" value={fmt.int(d.totalEmployees)} hint={`${fmt.int(d.activeEmployees)} active`} />
-        <Stat label="Current gross payroll" value={fmt.money(d.currentGross)} />
-        <Stat label="Net payroll" value={fmt.money(d.currentNet)} />
-        <Stat label="Statutory liabilities" value={fmt.money(d.statutoryLiabilities)} hint={`Employer contributions ${fmt.money(d.employerContributions)}`} />
+        {pay && <>
+          <Stat label="Current gross payroll" value={fmt.money(d.currentGross)} />
+          <Stat label="Net payroll" value={fmt.money(d.currentNet)} />
+          <Stat label="Statutory liabilities" value={fmt.money(d.statutoryLiabilities)} hint={`Employer contributions ${fmt.money(d.employerContributions)}`} />
+        </>}
       </div>
 
       <div className="grid c2" style={{ marginTop: 16 }}>
@@ -33,10 +36,11 @@ export default function DashboardPage() {
         <div className="card">
           <h2>Awaiting submission or approval</h2>
           {d.pendingApprovals.length === 0 ? <Empty>Nothing waiting for review or approval.</Empty> : (
-            <div className="table-wrap"><table><thead><tr><th>Run</th><th>Status</th><th className="num">Employees</th><th className="num">Net</th><th>Submitted</th></tr></thead>
-              <tbody>{d.pendingApprovals.map(p => <tr key={p.runId}><td><Link to={`/payroll/${p.runId}`}>{p.reference}</Link></td><td><Badge status={p.status} /></td><td className="num">{p.employees}</td><td className="num">{fmt.num(p.net)}</td><td>{fmt.dateTime(p.submittedAt)}</td></tr>)}</tbody></table></div>
+            <div className="table-wrap"><table><thead><tr><th>Run</th><th>Status</th><th className="num">Employees</th>{pay && <th className="num">Net</th>}<th>Submitted</th></tr></thead>
+              <tbody>{d.pendingApprovals.map(p => <tr key={p.runId}><td><Link to={`/payroll/${p.runId}`}>{p.reference}</Link></td><td><Badge status={p.status} /></td><td className="num">{p.employees}</td>{pay && <td className="num">{fmt.num(p.net)}</td>}<td>{fmt.dateTime(p.submittedAt)}</td></tr>)}</tbody></table></div>
           )}
         </div>
+        {pay && <>
         <div className="card">
           <h2>Employer cost trend</h2>
           <BarChart data={d.trend.map(t => ({ label: t.period, value: t.employerCost }))} format={v => (v / 1000).toFixed(0) + 'k'} />
@@ -58,6 +62,7 @@ export default function DashboardPage() {
               <tbody>{d.byBranch.map(b => <tr key={b.name}><td>{b.name}</td><td className="num">{b.employees}</td><td className="num">{fmt.num(b.net)}</td><td className="num">{fmt.num(b.employerCost)}</td></tr>)}</tbody></table></div>
           )}
         </div>
+        </>}
       </div>
     </>
   )

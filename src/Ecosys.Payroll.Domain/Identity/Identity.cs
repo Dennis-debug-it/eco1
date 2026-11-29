@@ -68,8 +68,12 @@ public static class PlatformPermissions
     public const string StatutoryManage = "platform.statutory.manage";
     /// <summary>Approve those versions. Never the author's own (separation of duties), so it takes two administrators.</summary>
     public const string StatutoryApprove = "platform.statutory.approve";
+    /// <summary>Ask an organisation for time-limited access to help it, and use access it approves.</summary>
+    public const string SupportRequest = "platform.support.request";
+    /// <summary>Open support access without waiting for approval, in an emergency. The organisation is told at once.</summary>
+    public const string SupportBreakGlass = "platform.support.breakglass";
 
-    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead, StatutoryManage, StatutoryApprove];
+    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead, StatutoryManage, StatutoryApprove, SupportRequest, SupportBreakGlass];
 
     public static IReadOnlySet<string> ForRoles(IEnumerable<string> roles)
     {
@@ -82,7 +86,7 @@ public static class PlatformPermissions
                     set.UnionWith(All);
                     break;
                 case Roles.PlatformOperations:
-                    set.UnionWith([TenantsRead, TenantsManage, MonitorRead]);
+                    set.UnionWith([TenantsRead, TenantsManage, MonitorRead, SupportRequest]);
                     break;
                 case Roles.PlatformFinance:
                     set.UnionWith([TenantsRead, BillingRead, BillingManage]);
@@ -128,6 +132,8 @@ public static class Permissions
     public const string BillingManage = "billing.manage";
     /// <summary>API keys and webhooks. Tenant administrators only: a key can read and change records without anyone signing in.</summary>
     public const string IntegrationsManage = "integrations.manage";
+    /// <summary>Approve, refuse and end Ecosys support access to the organisation. Tenant administrators only.</summary>
+    public const string SupportApprove = "support.approve";
 
     public static readonly string[] Hr = [HrPerformance, HrLearning, HrRecruitment, HrCases, HrDocuments, HrAssets, HrBenefits, HrSeparations];
 
@@ -143,7 +149,7 @@ public static class Permissions
                 case Roles.TenantAdministrator:
                     set.UnionWith([OrganisationManage, EmployeesRead, EmployeesWrite, SalaryRead, SalaryWrite, CompensationManage,
                         StatutoryManage, StatutoryApprove, PayrollPrepare, PayrollReview, PayrollApprove, PayrollFinalise, PayrollReverse,
-                        PaymentsManage, JournalsRead, ReportsRead, AuditRead, LeaveApprove, SelfService, ExpensesFinance, BillingManage, IntegrationsManage, .. Hr]);
+                        PaymentsManage, JournalsRead, ReportsRead, AuditRead, LeaveApprove, SelfService, ExpensesFinance, BillingManage, IntegrationsManage, SupportApprove, .. Hr]);
                     break;
                 case Roles.HrAdministrator:
                     set.UnionWith([EmployeesRead, EmployeesWrite, OrganisationManage, LeaveApprove, ReportsRead, SelfService, .. Hr]);

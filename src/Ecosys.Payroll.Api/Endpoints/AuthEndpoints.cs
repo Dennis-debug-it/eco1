@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
@@ -11,7 +12,8 @@ namespace Ecosys.Payroll.Api.Endpoints;
 
 public sealed record LoginRequest(string Tenant, string Email, string Password, string? Code = null);
 public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, MeResponse User);
-public sealed record MeResponse(Guid Id, string Email, string DisplayName, Guid TenantId, string TenantName, Guid? EmployeeId, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, IReadOnlyList<Guid> LegalEntityIds, bool MfaEnabled = false, bool MfaRequired = false, bool MfaSatisfied = false, bool MustChangePassword = false, string? TenantSlug = null);
+public sealed record MeResponse(Guid Id, string Email, string DisplayName, Guid TenantId, string TenantName, Guid? EmployeeId, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, IReadOnlyList<Guid> LegalEntityIds, bool MfaEnabled = false, bool MfaRequired = false, bool MfaSatisfied = false, bool MustChangePassword = false, string? TenantSlug = null, SupportSessionInfo? Support = null);
+public sealed record SupportSessionInfo(Guid GrantId, string OperatorName, string Scope, bool IncludesPay, DateTimeOffset ExpiresAt, bool BreakGlass);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record ResetPasswordRequest(string? NewPassword);
 public sealed record UpdateUserRequest(string DisplayName, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, bool IsActive, string? Phone = null);
@@ -132,6 +134,15 @@ public static class AuthEndpoints
 
         g.MapGet("/me", async (HttpContext http, ITenantContext ctx, PayrollDbContext db, IConfiguration config, CancellationToken ct) =>
         {
+            // A support session: the operator isn't a user of this organisation, so describe the session instead.
+            if (ctx.SupportGrantId is { } grantId)
+            {
+                var g = await db.SupportAccessGrants.AsNoTracking().FirstAsync(x => x.Id == grantId, ct);
+                var t = await db.Tenants.FirstAsync(x => x.Id == ctx.TenantId, ct);
+                return Results.Ok(new MeResponse(g.OperatorUserId, http.User.FindFirstValue(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Email) ?? "", ctx.UserName ?? "Ecosys support",
+                    t.Id, t.Name, null, [], ctx.Permissions.Order().ToList(), [], MfaSatisfied: true, TenantSlug: t.Slug,
+                    Support: new SupportSessionInfo(g.Id, g.OperatorName, g.Scope.ToString(), g.IncludesPay, g.ExpiresAt!.Value, g.BreakGlass)));
+            }
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct);
             var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == ctx.TenantId, ct);
             if (user is null || tenant is null) return Results.Unauthorized();

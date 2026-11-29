@@ -27,6 +27,8 @@ public interface ITenantContext
     string? IpAddress { get; }
     /// <summary>Set when a program is calling with an API key; <see cref="UserId"/> is then the key's id, not a person.</summary>
     Guid? ApiClientId => null;
+    /// <summary>Set during an Ecosys support session: <see cref="UserId"/> is then an operator from the platform organisation.</summary>
+    Guid? SupportGrantId => null;
 }
 
 public static class TenantContextExtensions
@@ -69,6 +71,7 @@ public sealed class TenantContext : ITenantContext
     public bool IsSystem { get; set; }
     public string? IpAddress { get; set; }
     public Guid? ApiClientId { get; set; }
+    public Guid? SupportGrantId { get; set; }
 
     public static TenantContext System(Guid tenantId) => new()
     {

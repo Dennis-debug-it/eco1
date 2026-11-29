@@ -115,6 +115,7 @@ app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<TenantContextMiddleware>();
+app.UseMiddleware<SupportSessionMiddleware>();
 app.UseMiddleware<ApiClientGateMiddleware>();
 app.UseMiddleware<SubscriptionGateMiddleware>();
 app.UseMiddleware<MaintenanceMiddleware>();
@@ -160,6 +161,7 @@ api.MapSignup();
 api.MapOffers();
 api.MapContracts();
 api.MapIntegrations();
+api.MapSupportAccess();
 app.MapPlatform();
 app.MapPublicApi();
 

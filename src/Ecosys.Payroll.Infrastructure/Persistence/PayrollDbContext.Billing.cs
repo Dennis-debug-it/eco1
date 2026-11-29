@@ -14,6 +14,7 @@ public partial class PayrollDbContext
     public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
     public DbSet<Domain.Organisation.PlatformSettings> PlatformSettings => Set<Domain.Organisation.PlatformSettings>();
     public DbSet<VatRateVersion> VatRateVersions => Set<VatRateVersion>();
+    public DbSet<Domain.Identity.SupportAccessGrant> SupportAccessGrants => Set<Domain.Identity.SupportAccessGrant>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
@@ -47,6 +48,7 @@ public partial class PayrollDbContext
             e.Ignore(x => x.Balance);
         });
         TenantEntity<TenantFeatureOverride>(b, e => e.HasIndex(x => new { x.TenantId, x.Feature }).IsUnique());
+        TenantEntity<Domain.Identity.SupportAccessGrant>(b, e => { e.HasIndex(x => new { x.TenantId, x.Status }); e.HasIndex(x => x.OperatorUserId); });
         b.Entity<VatRateVersion>(e =>
         {
             e.HasIndex(x => x.EffectiveFrom).IsUnique().HasFilter("is_deleted = false"); // a withdrawn rate frees its date

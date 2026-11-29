@@ -5,6 +5,7 @@ import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
 import { intervalsOf, priceLine, type Interval, type PlanView } from '../../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog } from '../../components/ui'
+import { scopeLabel, type SupportGrant } from '../../components/SupportAccess'
 import { usePlans, useRefreshTenants, type TenantDetail } from './shared'
 
 export default function OrganisationProfilePage() {
@@ -72,6 +73,7 @@ export default function OrganisationProfilePage() {
       </div>
 
       {s && <Entitlements id={id} canEdit={billing} />}
+      {can(PP.SupportRequest) && !d.tenant.archivedAt && <OperatorSupport id={id} />}
 
       {(billing || can(PP.TenantsManage)) && <div className="card">
         <h3>Actions</h3>
@@ -318,5 +320,51 @@ function GraceDialog({ id, current, onClose }: { id: string; current: number | n
         <button className="btn primary" disabled={save.isPending}>Save</button>
       </form>
     </Modal>
+  )
+}
+
+/** Ask for time-limited access to help this organisation, and open it once approved (in a tab of its own). */
+function OperatorSupport({ id }: { id: string }) {
+  const { can, user } = useAuth()
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['platform-support', id], queryFn: () => api.get<SupportGrant[]>(`/api/platform/tenants/${id}/support-access`), refetchInterval: 30_000 })
+  const refresh = () => qc.invalidateQueries({ queryKey: ['platform-support', id] })
+  const [f, setF] = useState({ reason: '', scope: 'ReadOnly', includesPay: false, minutes: 60, breakGlass: false })
+  const [asking, setAsking] = useState(false)
+  const ask = useMutation({ mutationFn: () => api.post(`/api/platform/tenants/${id}/support-access`, f), onSuccess: () => { setAsking(false); setF({ ...f, reason: '', breakGlass: false }); refresh() } })
+  const open = useMutation({
+    mutationFn: (g: SupportGrant) => api.post<{ token: string }>(`/api/platform/support-access/${g.id}/session`),
+    onSuccess: r => { window.open(`/support-session#token=${encodeURIComponent(r.token)}`, '_blank', 'noopener') },
+  })
+  const end = useMutation({ mutationFn: (g: SupportGrant) => api.post(`/api/platform/support-access/${g.id}/end`), onSuccess: refresh })
+  return (
+    <div className="card">
+      <div className="toolbar"><h3 style={{ margin: 0 }}>Support access</h3><span style={{ flex: 1 }} /><button className="btn" onClick={() => setAsking(true)}>Request access</button></div>
+      <p className="small muted">To see the organisation as its staff do, ask for time-limited access. Its administrators approve it; every page you open is recorded in their audit log. You never see passwords, billing or API keys, and can't approve or pay payroll.</p>
+      <ErrorBox error={q.error ?? open.error ?? end.error} />
+      {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No requests yet.</Empty> : <div className="table-wrap"><table>
+        <thead><tr><th>Requested</th><th>By</th><th>Reason</th><th>Access</th><th>Status</th><th /></tr></thead>
+        <tbody>{q.data.map(g => <tr key={g.id}>
+          <td className="small">{fmt.dateTime(g.createdAt)}</td><td>{g.operatorName}</td><td className="small" style={{ whiteSpace: 'normal', maxWidth: 300 }}>{g.reason}</td>
+          <td className="small">{scopeLabel(g)}, {g.minutes} min</td>
+          <td>{g.live ? <Badge status="Active">Open until {fmt.dateTime(g.expiresAt)}</Badge> : <Badge status={g.status === 'Requested' ? 'Pending' : 'neutral'}>{g.status === 'Requested' ? 'Waiting for approval' : g.status}</Badge>}{g.breakGlass && <div className="small muted">Emergency</div>}</td>
+          <td style={{ whiteSpace: 'nowrap' }}>{g.live && g.operatorUserId === user?.id && <><button className="btn sm primary" disabled={open.isPending} onClick={() => open.mutate(g)}>Open session</button> </>}
+            {(g.live || g.status === 'Requested') && <button className="btn sm" disabled={end.isPending} onClick={() => end.mutate(g)}>{g.live ? 'End' : 'Withdraw'}</button>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {asking && <Modal title="Request support access" onClose={() => setAsking(false)}>
+        <form onSubmit={e => { e.preventDefault(); ask.mutate() }}>
+          <ErrorBox error={ask.error} />
+          <Field label="What you need to do, and why (the administrators read this)"><input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} required minLength={10} /></Field>
+          <div className="form-grid">
+            <Field label="Access"><select value={f.scope} onChange={e => setF({ ...f, scope: e.target.value })}><option value="ReadOnly">Read-only</option><option value="ReadWrite">Read and change</option></select></Field>
+            <Field label="For"><select value={f.minutes} onChange={e => setF({ ...f, minutes: Number(e.target.value) })}>{[30, 60, 120, 240].map(m => <option key={m} value={m}>{m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}</option>)}</select></Field>
+          </div>
+          <label className="field inline" style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={f.includesPay} onChange={e => setF({ ...f, includesPay: e.target.checked })} /> I need to see pay figures</label>
+          {can(PP.SupportBreakGlass) && <label className="field inline" style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={f.breakGlass} onChange={e => setF({ ...f, breakGlass: e.target.checked })} /> Emergency: open now without waiting for approval (administrators are emailed at once)</label>}
+          <button className={`btn ${f.breakGlass ? 'danger' : 'primary'}`} disabled={ask.isPending}>{f.breakGlass ? 'Open emergency access' : 'Send request'}</button>
+        </form>
+      </Modal>}
+    </div>
   )
 }

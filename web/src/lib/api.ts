@@ -7,10 +7,17 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'ecosys.payroll.token'
+/** An Ecosys support session lives in its own tab only, so it never replaces the operator's own sign-in. */
+const SUPPORT_KEY = 'ecosys.payroll.support-token'
+const supportToken = () => { try { return sessionStorage.getItem(SUPPORT_KEY) } catch { return null } }
+
 export const tokenStore = {
-  get: () => { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } },
-  set: (t: string) => { try { localStorage.setItem(TOKEN_KEY, t) } catch { /* ignore */ } },
-  clear: () => { try { localStorage.removeItem(TOKEN_KEY) } catch { /* ignore */ } },
+  get: () => { try { return supportToken() ?? localStorage.getItem(TOKEN_KEY) } catch { return null } },
+  set: (t: string) => { try { if (supportToken()) sessionStorage.setItem(SUPPORT_KEY, t); else localStorage.setItem(TOKEN_KEY, t) } catch { /* ignore */ } },
+  clear: () => { try { if (supportToken()) sessionStorage.removeItem(SUPPORT_KEY); else localStorage.removeItem(TOKEN_KEY) } catch { /* ignore */ } },
+  /** Called by the support-session page before the app starts. */
+  startSupport: (t: string) => { try { sessionStorage.setItem(SUPPORT_KEY, t) } catch { /* ignore */ } },
+  inSupport: () => !!supportToken(),
 }
 
 async function request<T>(method: string, url: string, body?: unknown, raw = false): Promise<T> {

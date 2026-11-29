@@ -14,7 +14,7 @@ namespace Ecosys.Payroll.Infrastructure.Services;
 public sealed record DashboardSummary(
     int TotalEmployees, int ActiveEmployees, decimal CurrentGross, decimal CurrentNet, decimal StatutoryLiabilities, decimal EmployerContributions,
     IReadOnlyList<RunStatusCount> RunsByStatus, IReadOnlyList<TrendPoint> Trend, IReadOnlyList<CostBucket> ByDepartment, IReadOnlyList<CostBucket> ByBranch,
-    IReadOnlyList<PendingItem> PendingApprovals, int OpenExceptions);
+    IReadOnlyList<PendingItem> PendingApprovals, int OpenExceptions, bool PayVisible = true);
 public sealed record RunStatusCount(string Status, int Count);
 public sealed record TrendPoint(string Period, decimal Gross, decimal Net, decimal EmployerCost);
 public sealed record CostBucket(string Name, int Employees, decimal Gross, decimal Net, decimal EmployerCost);
@@ -120,6 +120,9 @@ public sealed class ReportingService(PayrollDbContext db, ITenantContext tenant)
         var exceptions = await runs.Where(r => r.Status != PayrollRunStatus.Finalised && r.Status != PayrollRunStatus.Reversed).SumAsync(r => r.ErrorCount + r.WarningCount, ct);
 
         var liabilities = latest is null ? 0 : latest.TotalPaye + latest.TotalNssfEmployee + latest.TotalNssfEmployer + latest.TotalShif + latest.TotalHousingLevyEmployee + latest.TotalHousingLevyEmployer + latest.TotalNita;
+        // Headcounts and run progress for anyone who reads reports; pay figures only for those who may see pay.
+        if (!tenant.Has(Permissions.SalaryRead))
+            return new DashboardSummary(total, active, 0, 0, 0, 0, byStatus, [], [], [], pending.Select(p => p with { Net = 0 }).ToList(), exceptions, PayVisible: false);
         return new DashboardSummary(total, active, latest?.TotalGross ?? 0, latest?.TotalNet ?? 0, liabilities, latest?.TotalEmployerContributions ?? 0,
             byStatus, trend, byDept, byBranch, pending, exceptions);
     }
@@ -127,6 +130,7 @@ public sealed class ReportingService(PayrollDbContext db, ITenantContext tenant)
     public async Task<StatutoryReport> StatutoryAsync(Guid runId, string ruleCode, CancellationToken ct = default)
     {
         tenant.Require(Permissions.ReportsRead);
+        tenant.Require(Permissions.SalaryRead); // each row is an employee's pay and deductions
         var run = await db.PayrollRuns.Include(r => r.Employees).FirstOrDefaultAsync(r => r.Id == runId, ct) ?? throw new NotFoundException("PayrollRun", runId);
         tenant.RequireLegalEntity(run.LegalEntityId);
         var period = await db.PayrollPeriods.FirstAsync(p => p.Id == run.PayrollPeriodId, ct);

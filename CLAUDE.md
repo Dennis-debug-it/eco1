@@ -38,7 +38,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - query filters handle reads
   - `SaveChangesAsync` stamps inserts and rejects cross-tenant legal-entity references
   - validate other foreign IDs from request bodies against the caller's legal entity (see `EmployeeEndpoints.ValidateReferencesAsync`)
-- **Authorisation** goes in the service or endpoint via `ITenantContext.Require(Permissions.X)`. Keep salary data behind `salary.read`.
+- **Authorisation** goes in the service or endpoint via `ITenantContext.Require(Permissions.X)`. Keep salary data behind `salary.read`, including totals: `reports.read` alone shows headcounts and progress, never pay.
   - Only `IsSystem` (seeders, provisioning, background jobs) passes every check and skips separation of duties. No role does, not even `PlatformAdministrator`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
@@ -66,6 +66,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Operator accounts are managed only under `/api/platform/operators`. Tenant user administration refuses operator roles.
   - An operator never learns a customer's password. Accounts the console opens in a customer organisation get a single-use link (`PasswordResetEndpoints.IssueLink`), and the organisation's administrators are told why.
   - Blocking sign-in or archiving an organisation also ends its open sessions (`EndSessionsAsync`). Archiving never deletes records.
+  - Support access (`SupportAccessGrant`, in the customer's organisation): an operator asks, a tenant administrator approves (`support.approve`), or a platform administrator opens it in an emergency and the administrators are emailed at once. Sessions use a per-tab token checked against the grant on every request by `SupportSessionMiddleware`. That middleware applies only `SupportAccess.PermissionsFor(scope, pay)`, keeps sessions out of `SupportAccess.OutOfBounds`, and records each request as `support.request`. Never give a support session payroll approval, payment, billing, keys or user administration.
 - **Payslips** carry balances captured at issue (`Payslip.NssfContributionsToDate`, `LeaveBalances`, from `PayslipFacts`) so reprints match. Never show the employer's total cost or medical premiums to employees.
 - **Dependants and beneficiaries** change only through `DependantService`: documents, then verify, then approve by a different person. Only approved records count (medical cover, death-in-service dues).
 - **Offer letters** go through `OfferLetterService`. They state the salary: drafting and sending need `salary.write`, reading needs `salary.read`, and emails to the candidate carry the link but never the figures. A sent letter is frozen; changing the offer needs the letter withdrawn.

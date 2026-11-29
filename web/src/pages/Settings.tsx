@@ -1,9 +1,11 @@
+import { useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../lib/api'
 import { P, useAuth } from '../lib/auth'
 import { useLegalEntities } from '../lib/lookups'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tabs, PasswordInput } from '../components/ui'
+import { CustomerSupportAccess } from '../components/SupportAccess'
 import MfaEnrol from '../components/MfaEnrol'
 import ChangePassword from '../components/ChangePassword'
 
@@ -14,14 +16,17 @@ const human = (r: string) => r.replace(/([A-Z])/g, ' $1').trim()
 export default function SettingsPage() {
   const { can } = useAuth()
   const admin = can(P.OrganisationManage)
-  const [tab, setTab] = useState<'security' | 'users' | 'notifications'>(admin ? 'users' : 'security')
+  const [params] = useSearchParams()
+  const support = can(P.SupportApprove)
+  const [tab, setTab] = useState<'security' | 'users' | 'notifications' | 'support'>(params.get('tab') === 'support' && support ? 'support' : admin ? 'users' : 'security')
   return (
     <>
       <PageHead title="Settings & security" sub={admin ? 'Users, roles, two-step verification and outgoing notifications' : 'Your sign-in security'} />
-      <Tabs value={tab} onChange={setTab} tabs={[...(admin ? [{ id: 'users' as const, label: 'Users & roles' }, { id: 'notifications' as const, label: 'Notifications' }] : []), { id: 'security' as const, label: 'My security' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[...(admin ? [{ id: 'users' as const, label: 'Users & roles' }, { id: 'notifications' as const, label: 'Notifications' }] : []), ...(support ? [{ id: 'support' as const, label: 'Support access' }] : []), { id: 'security' as const, label: 'My security' }]} />
       {tab === 'users' && admin && <Users />}
       {tab === 'notifications' && admin && <Notifications />}
       {tab === 'security' && <MySecurity />}
+      {tab === 'support' && support && <CustomerSupportAccess />}
     </>
   )
 }

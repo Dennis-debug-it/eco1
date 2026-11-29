@@ -42,6 +42,7 @@ import SecurityAuditPage from './pages/operator/SecurityAudit'
 import MonitoringPage from './pages/operator/Monitoring'
 import ReferenceDataPage from './pages/operator/ReferenceData'
 import { roleLabel } from './pages/operator/shared'
+import { PendingSupportAlert, SupportBanner } from './components/SupportAccess'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -160,6 +161,8 @@ export default function App() {
           <button className="menu-btn" aria-label="Menu" aria-expanded={menu.open} aria-controls="main-menu" onClick={menu.toggle}><span aria-hidden>☰</span></button>
           <div className="brand"><div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div></div>
         </header>}
+        {user.support && <SupportBanner support={user.support} />}
+        {!user.support && can(P.SupportApprove) && <PendingSupportAlert />}
         {b?.maintenance && <div className="alert warn" role="status"><b>Maintenance in progress.</b> {b.maintenance.message} You can still view and export your records; changes are paused until it ends.</div>}
         {b && <SubscriptionBanner status={b} admin={can(P.BillingManage)} />}
         {migration.data?.inMigration && <div className="alert info" role="status">Migration mode: payroll can be calculated and compared with the old system, but not approved, paid or filed until go-live is signed. <NavLink to="/migration">Data migration</NavLink></div>}

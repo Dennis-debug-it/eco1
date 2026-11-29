@@ -56,7 +56,7 @@ export const P = {
   ReportsRead: 'reports.read', AuditRead: 'audit.read', LeaveApprove: 'leave.approve', SelfService: 'self.service',
   HrPerformance: 'hr.performance', HrLearning: 'hr.learning', HrRecruitment: 'hr.recruitment', HrCases: 'hr.cases', HrDocuments: 'hr.documents',
   HrAssets: 'hr.assets', HrBenefits: 'hr.benefits', HrSeparations: 'hr.separations', ExpensesFinance: 'expenses.finance', BillingManage: 'billing.manage',
-  IntegrationsManage: 'integrations.manage',
+  IntegrationsManage: 'integrations.manage', SupportApprove: 'support.approve',
 } as const
 
 /** Operator roles. They carry only the platform permissions below, never a tenant permission. */
@@ -67,4 +67,5 @@ export const PP = {
   TenantsRead: 'platform.tenants.read', TenantsManage: 'platform.tenants.manage', BillingRead: 'platform.billing.read', BillingManage: 'platform.billing.manage',
   PlansManage: 'platform.plans.manage', OperatorsManage: 'platform.operators.manage', ConfigManage: 'platform.config.manage', MonitorRead: 'platform.monitor.read',
   AuditRead: 'platform.audit.read', StatutoryManage: 'platform.statutory.manage', StatutoryApprove: 'platform.statutory.approve',
+  SupportRequest: 'platform.support.request', SupportBreakGlass: 'platform.support.breakglass',
 } as const

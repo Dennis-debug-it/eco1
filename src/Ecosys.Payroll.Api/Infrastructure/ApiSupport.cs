@@ -21,6 +21,8 @@ public static class ClaimNames
     public const string AuthMethod = "amr";
     public const string SecurityStamp = "sstamp";
     public const string MustChangePassword = "pwd_change";
+    /// <summary>The <see cref="Domain.Identity.SupportAccessGrant"/> a support session runs under.</summary>
+    public const string SupportGrant = "support_grant";
 }
 
 /// <summary>
@@ -138,6 +140,108 @@ public sealed class TokenService(IConfiguration config)
         var jwt = new JwtSecurityToken(auth["Issuer"] ?? "ecosys-payroll-dev", auth["Audience"] ?? "ecosys-payroll", claims, expires: expires.UtcDateTime,
             signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
         return (new JwtSecurityTokenHandler().WriteToken(jwt), expires);
+    }
+
+    /// <summary>
+    /// A token for an operator to work inside a customer organisation under an approved grant. No roles: the support
+    /// middleware gives it the grant's permissions on every request, and it stops working when the grant ends or expires.
+    /// </summary>
+    public (string Token, DateTimeOffset ExpiresAt) IssueSupport(User op, Domain.Organisation.Tenant customer, Domain.Identity.SupportAccessGrant grant, bool mfa)
+    {
+        var auth = config.GetSection("Auth");
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(auth["SigningKey"]!));
+        var expires = grant.ExpiresAt!.Value;
+        var claims = new List<Claim>
+        {
+            new(JwtRegisteredClaimNames.Sub, op.Id.ToString()),
+            new(JwtRegisteredClaimNames.Email, op.Email),
+            new("name", $"Ecosys support ({op.DisplayName})"),
+            new(ClaimNames.TenantId, customer.Id.ToString()),
+            new("tenant_slug", customer.Slug),
+            new(ClaimNames.AuthMethod, mfa ? "mfa" : "pwd"),
+            new(ClaimNames.SecurityStamp, op.SecurityStamp.ToString()),
+            new(ClaimNames.SupportGrant, grant.Id.ToString()),
+        };
+        var jwt = new JwtSecurityToken(auth["Issuer"] ?? "ecosys-payroll-dev", auth["Audience"] ?? "ecosys-payroll", claims, expires: expires.UtcDateTime,
+            signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256));
+        return (new JwtSecurityTokenHandler().WriteToken(jwt), expires);
+    }
+}
+
+/// <summary>
+/// Ecosys support sessions. Checks the grant on every request (so ending or expiring it stops the session at once),
+/// gives the session only the grant's permissions, keeps it out of accounts, billing, keys and self-service, refuses
+/// changes in a read-only session, and records every request in the customer's audit log.
+/// </summary>
+public sealed class SupportSessionMiddleware(RequestDelegate next, IServiceScopeFactory scopes)
+{
+    public async Task InvokeAsync(HttpContext http, TenantContext ctx, PayrollDbContext db)
+    {
+        var claim = http.User.FindFirstValue(ClaimNames.SupportGrant);
+        if (claim is null) { await next(http); return; }
+        if (!Guid.TryParse(claim, out var grantId) || ctx.TenantId is not { } tenantId || ctx.UserId is not { } operatorId) { await Refuse(http, 401, "SUPPORT_ACCESS_ENDED", "This support session isn't valid."); return; }
+
+        var was = db.IgnoreTenantFilter;
+        db.IgnoreTenantFilter = true;
+        Domain.Identity.SupportAccessGrant? grant;
+        try { grant = await db.SupportAccessGrants.AsNoTracking().FirstOrDefaultAsync(g => g.Id == grantId && g.TenantId == tenantId && g.OperatorUserId == operatorId, http.RequestAborted); }
+        finally { db.IgnoreTenantFilter = was; }
+        if (grant is null || !grant.IsLive(DateTimeOffset.UtcNow))
+        {
+            await Refuse(http, 401, "SUPPORT_ACCESS_ENDED", "This support session has ended: the organisation ended it, it expired, or it was never approved.");
+            return;
+        }
+
+        ctx.SupportGrantId = grant.Id;
+        ctx.Roles = new HashSet<string>();
+        ctx.Permissions = Domain.Identity.SupportAccess.PermissionsFor(grant.Scope, grant.IncludesPay);
+        ctx.UserName = $"Ecosys support ({grant.OperatorName})";
+        ctx.EmployeeId = null;
+        ctx.LegalEntityIds = new HashSet<Guid>();
+
+        var path = http.Request.Path;
+        var allowed = Domain.Identity.SupportAccess.AlwaysAllowed.Any(p => path.StartsWithSegments(p));
+        var write = !(HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method) || HttpMethods.IsOptions(http.Request.Method));
+        if (!allowed && Domain.Identity.SupportAccess.OutOfBounds.Any(p => path.StartsWithSegments(p)))
+        {
+            await Refuse(http, 403, "SUPPORT_ACCESS_LIMIT", "Support sessions can't reach accounts and passwords, billing, API keys, personal-data requests or self-service.");
+            await RecordAsync(grant, http, 403);
+            return;
+        }
+        if (!allowed && write && grant.Scope == Domain.Identity.SupportAccessScope.ReadOnly)
+        {
+            await Refuse(http, 403, "SUPPORT_ACCESS_READ_ONLY", "This support session is read-only. Ask the organisation for access that allows changes.");
+            await RecordAsync(grant, http, 403);
+            return;
+        }
+        try { await next(http); }
+        finally
+        {
+            // Polling for "who am I" and the subscription banner would drown the log; everything else is recorded.
+            if (!(HttpMethods.IsGet(http.Request.Method) && (path.StartsWithSegments("/api/payroll/auth/me") || path.StartsWithSegments("/api/payroll/billing/status"))))
+                await RecordAsync(grant, http, http.Response.StatusCode);
+        }
+    }
+
+    /// <summary>Written through a separate unit of work, so a failed request can't take its audit row with it.</summary>
+    private async Task RecordAsync(Domain.Identity.SupportAccessGrant grant, HttpContext http, int status)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
+        db.IgnoreTenantFilter = true;
+        db.PayrollAuditLogs.Add(new Domain.Payroll.PayrollAuditLog
+        {
+            TenantId = grant.TenantId, ActorId = grant.OperatorUserId, ActorName = $"Ecosys support ({grant.OperatorName})", Action = "support.request",
+            EntityType = nameof(Domain.Identity.SupportAccessGrant), EntityId = grant.Id, IpAddress = http.Connection.RemoteIpAddress?.ToString(),
+            Details = System.Text.Json.JsonSerializer.Serialize(new { method = http.Request.Method, path = Ecosys.Payroll.Infrastructure.Services.RequestMetrics.Normalise(http.Request.Path), status }),
+        });
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private static Task Refuse(HttpContext http, int status, string code, string detail)
+    {
+        http.Response.StatusCode = status;
+        return http.Response.WriteAsJsonAsync(new { title = "Support session", status, code, detail });
     }
 }
 
