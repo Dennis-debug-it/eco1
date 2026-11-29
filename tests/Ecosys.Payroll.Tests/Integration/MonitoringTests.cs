@@ -21,7 +21,7 @@ public partial class SaasTests
 
         var health = await ops.GetJson($"{P}/health");
         Assert.Equal("ok", health["database"]!["status"].Str());
-        Assert.Equal(4, health["jobs"]!.AsArray().Count);
+        Assert.Equal(5, health["jobs"]!.AsArray().Count);
         Assert.True(health["requests"]!["requests"]!.GetValue<int>() > 0);
         Assert.False(health["backup"]!["configured"]!.GetValue<bool>());
         Assert.DoesNotContain("/api/payroll/employees/", health.ToJsonString()); // no record ids in paths

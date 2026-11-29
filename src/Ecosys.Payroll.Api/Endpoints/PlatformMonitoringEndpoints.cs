@@ -47,6 +47,7 @@ public static partial class PlatformEndpoints
             if (config.GetValue("Saas:Enabled", false) && config.GetValue("Saas:BillingJobEnabled", true)) enabled.Add(JobMonitor.Billing);
             if (config.GetValue("Notifications:Enabled", true)) { enabled.Add(JobMonitor.Notifications); enabled.Add(JobMonitor.HrReminders); }
             if (config.GetValue("Integrations:WebhooksEnabled", true)) enabled.Add(JobMonitor.Webhooks);
+            if (config.GetValue("Usage:Enabled", true)) enabled.Add(JobMonitor.Usage);
 
             return Results.Ok(new
             {

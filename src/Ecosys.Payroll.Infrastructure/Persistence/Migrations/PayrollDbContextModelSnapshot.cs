@@ -27,6 +27,61 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
             modelBuilder.HasSequence("subscription_invoice_number")
                 .StartsAt(1001L);
 
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.ApiCallCount", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<long>("Calls")
+                        .HasColumnType("bigint")
+                        .HasColumnName("calls");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_api_call_counts");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_api_call_counts_tenant_id");
+
+                    b.HasIndex("TenantId", "Day")
+                        .IsUnique()
+                        .HasDatabaseName("ix_api_call_counts_tenant_id_day");
+
+                    b.ToTable("api_call_counts", (string)null);
+                });
+
             modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.Plan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -584,6 +639,104 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_tenant_feature_overrides_tenant_id_feature");
 
                     b.ToTable("tenant_feature_overrides", (string)null);
+                });
+
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.TenantUsageSnapshot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ActiveUsers30d")
+                        .HasColumnType("integer")
+                        .HasColumnName("active_users30d");
+
+                    b.Property<long>("ApiCalls")
+                        .HasColumnType("bigint")
+                        .HasColumnName("api_calls");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date")
+                        .HasColumnName("day");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<int>("EmailsSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("emails_sent");
+
+                    b.Property<int>("Employees")
+                        .HasColumnType("integer")
+                        .HasColumnName("employees");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<int>("PayrollRunsFinalised")
+                        .HasColumnType("integer")
+                        .HasColumnName("payroll_runs_finalised");
+
+                    b.Property<int>("SelfServiceUsers")
+                        .HasColumnType("integer")
+                        .HasColumnName("self_service_users");
+
+                    b.Property<int>("SmsSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("sms_sent");
+
+                    b.Property<int>("StaffUsers")
+                        .HasColumnType("integer")
+                        .HasColumnName("staff_users");
+
+                    b.Property<long>("StorageBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("storage_bytes");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("WebhooksDelivered")
+                        .HasColumnType("integer")
+                        .HasColumnName("webhooks_delivered");
+
+                    b.Property<int>("WhatsAppSent")
+                        .HasColumnType("integer")
+                        .HasColumnName("whats_app_sent");
+
+                    b.HasKey("Id")
+                        .HasName("pk_tenant_usage_snapshots");
+
+                    b.HasIndex("Day")
+                        .HasDatabaseName("ix_tenant_usage_snapshots_day");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_tenant_usage_snapshots_tenant_id");
+
+                    b.HasIndex("TenantId", "Day")
+                        .IsUnique()
+                        .HasDatabaseName("ix_tenant_usage_snapshots_tenant_id_day");
+
+                    b.ToTable("tenant_usage_snapshots", (string)null);
                 });
 
             modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.VatRateVersion", b =>

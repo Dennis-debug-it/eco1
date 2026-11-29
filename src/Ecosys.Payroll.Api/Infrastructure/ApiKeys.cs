@@ -91,7 +91,7 @@ public sealed class ApiKeyAuthenticationHandler(IOptionsMonitor<AuthenticationSc
 /// What applies to programs calling with a key: they may use only the published API (<c>/api/v1</c>), at most
 /// their key's requests per minute, and each key's last use is recorded.
 /// </summary>
-public sealed class ApiClientGateMiddleware(RequestDelegate next, IMemoryCache cache)
+public sealed class ApiClientGateMiddleware(RequestDelegate next, IMemoryCache cache, Ecosys.Payroll.Infrastructure.Services.Saas.ApiCallMeter meter)
 {
     public const string ApiPrefix = "/api/v1";
 
@@ -120,6 +120,7 @@ public sealed class ApiClientGateMiddleware(RequestDelegate next, IMemoryCache c
                 detail = $"This key may make {limit} requests a minute. Wait {retry} seconds and try again." });
             return;
         }
+        if (ctx.TenantId is { } tenantId) meter.Count(tenantId); // usage metering
         if (!cache.TryGetValue($"apikey-touched:{client}", out _))
         {
             cache.Set($"apikey-touched:{client}", true, TimeSpan.FromMinutes(1));

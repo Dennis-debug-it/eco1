@@ -45,6 +45,7 @@ import { roleLabel } from './pages/operator/shared'
 import { PendingSupportAlert, SupportBanner } from './components/SupportAccess'
 import { AnnouncementBanners, WhatsNewPage } from './components/Announcements'
 import AnnouncementsPage from './pages/operator/Announcements'
+import UsagePage from './pages/operator/Usage'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -102,6 +103,7 @@ export default function App() {
     { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
     { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
+    { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
@@ -186,6 +188,7 @@ export default function App() {
           <Route path="/operator/monitoring" element={<MonitoringPage />} />
           <Route path="/operator/reference" element={<ReferenceDataPage />} />
           <Route path="/operator/announcements" element={<AnnouncementsPage />} />
+          <Route path="/operator/usage" element={<UsagePage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />

@@ -16,6 +16,8 @@ public partial class PayrollDbContext
     public DbSet<VatRateVersion> VatRateVersions => Set<VatRateVersion>();
     public DbSet<Domain.Identity.SupportAccessGrant> SupportAccessGrants => Set<Domain.Identity.SupportAccessGrant>();
     public DbSet<Domain.Organisation.Announcement> Announcements => Set<Domain.Organisation.Announcement>();
+    public DbSet<TenantUsageSnapshot> TenantUsageSnapshots => Set<TenantUsageSnapshot>();
+    public DbSet<ApiCallCount> ApiCallCounts => Set<ApiCallCount>();
     public DbSet<Domain.Organisation.AnnouncementDismissal> AnnouncementDismissals => Set<Domain.Organisation.AnnouncementDismissal>();
 
     private void ConfigureBilling(ModelBuilder b)
@@ -64,6 +66,8 @@ public partial class PayrollDbContext
             e.Property(x => x.TenantIds).HasColumnType("jsonb");
             e.HasIndex(x => new { x.Status, x.StartsAt });
         });
+        TenantEntity<TenantUsageSnapshot>(b, e => { e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique(); e.HasIndex(x => x.Day); });
+        TenantEntity<ApiCallCount>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());
         TenantEntity<Domain.Organisation.AnnouncementDismissal>(b, e => e.HasIndex(x => new { x.UserId, x.AnnouncementId }).IsUnique());
         // Platform-level, one row: not a tenant's record.
         b.Entity<Domain.Organisation.PlatformSettings>(e =>
