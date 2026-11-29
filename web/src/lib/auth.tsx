@@ -67,5 +67,5 @@ export const PP = {
   TenantsRead: 'platform.tenants.read', TenantsManage: 'platform.tenants.manage', BillingRead: 'platform.billing.read', BillingManage: 'platform.billing.manage',
   PlansManage: 'platform.plans.manage', OperatorsManage: 'platform.operators.manage', ConfigManage: 'platform.config.manage', MonitorRead: 'platform.monitor.read',
   AuditRead: 'platform.audit.read', StatutoryManage: 'platform.statutory.manage', StatutoryApprove: 'platform.statutory.approve',
-  SupportRequest: 'platform.support.request', SupportBreakGlass: 'platform.support.breakglass', AnnouncementsManage: 'platform.announcements.manage', TicketsManage: 'platform.tickets.manage',
+  SupportRequest: 'platform.support.request', SupportBreakGlass: 'platform.support.breakglass', AnnouncementsManage: 'platform.announcements.manage', TicketsManage: 'platform.tickets.manage', DataManage: 'platform.data.manage', DataDelete: 'platform.data.delete',
 } as const

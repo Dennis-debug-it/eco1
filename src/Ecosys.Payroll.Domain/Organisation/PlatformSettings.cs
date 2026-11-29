@@ -29,6 +29,9 @@ public class PlatformSettings : Entity
     public DateTimeOffset? MaintenanceSince { get; set; }
     public string? MaintenanceBy { get; set; }
 
+    /// <summary>Days an organisation's records are kept after it leaves before deletion may be scheduled. Null: 90.</summary>
+    public int? DataRetentionDays { get; set; }
+
     /// <summary>Background jobs the operator has paused (see JobMonitor). Null or empty: all run.</summary>
     public List<string>? PausedJobs { get; set; }
 }

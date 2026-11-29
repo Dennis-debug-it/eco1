@@ -20,6 +20,8 @@ public partial class PayrollDbContext
     public DbSet<TenantUsageSnapshot> TenantUsageSnapshots => Set<TenantUsageSnapshot>();
     public DbSet<ApiCallCount> ApiCallCounts => Set<ApiCallCount>();
     public DbSet<Domain.Identity.SupportTicket> SupportTickets => Set<Domain.Identity.SupportTicket>();
+    public DbSet<Domain.Organisation.DeletionRequest> DeletionRequests => Set<Domain.Organisation.DeletionRequest>();
+    public DbSet<Domain.Organisation.RestoreRequest> RestoreRequests => Set<Domain.Organisation.RestoreRequest>();
     public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
     public DbSet<Domain.Organisation.AnnouncementDismissal> AnnouncementDismissals => Set<Domain.Organisation.AnnouncementDismissal>();
 
@@ -75,6 +77,8 @@ public partial class PayrollDbContext
         TenantEntity<TenantUsageSnapshot>(b, e => { e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique(); e.HasIndex(x => x.Day); });
         TenantEntity<ApiCallCount>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());
         TenantEntity<Domain.Organisation.AnnouncementDismissal>(b, e => e.HasIndex(x => new { x.UserId, x.AnnouncementId }).IsUnique());
+        b.Entity<Domain.Organisation.DeletionRequest>(e => { e.HasQueryFilter(x => !x.IsDeleted); e.HasIndex(x => x.OrganisationId); });
+        b.Entity<Domain.Organisation.RestoreRequest>(e => { e.HasQueryFilter(x => !x.IsDeleted); e.HasIndex(x => x.OrganisationId); });
         // Platform-level, one row: not a tenant's record.
         b.Entity<Domain.Organisation.PlatformSettings>(e =>
         {

@@ -112,6 +112,7 @@ public static partial class PlatformEndpoints
         {
             var t = await CustomerAsync(db, id, ct);
             if (!t.IsArchived) throw new InvalidStateException("The organisation isn't archived.");
+            if (t.DataDeletedAt is not null) throw new InvalidStateException("This organisation's records were deleted; there is nothing to restore.");
             var was = new { t.ArchivedAt, t.ArchiveReason };
             t.ArchivedAt = null; t.ArchivedBy = null; t.ArchiveReason = null; t.IsActive = true;
             TenantAudit(db, ctx, id, "tenant.restored", was);

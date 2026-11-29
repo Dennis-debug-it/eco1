@@ -32,6 +32,9 @@ public class Tenant : Entity
     public string? ArchiveReason { get; set; }
 
     public bool IsArchived => ArchivedAt is not null;
+
+    /// <summary>Set when the organisation's records were deleted (see <see cref="DeletionRequest"/>). Only its subscription invoices remain.</summary>
+    public DateTimeOffset? DataDeletedAt { get; set; }
 }
 
 /// <summary>Payroll jurisdictions the engine can calculate, with the currency each pays in. Add one only with its calculator and rules.</summary>

@@ -139,6 +139,12 @@ Don't upgrade between payroll approval and payment. Upgrade after the run is fin
 
 ## 8. Retention and erasure
 
+**Organisations that leave.** Records are kept for the retention period (Platform configuration, default 90 days) after the subscription is cancelled, or after archiving for an operator-managed organisation. Then, from Platform → Backup & data:
+1. Archive the organisation (if it isn't already) and schedule its deletion. Its administrators are emailed and can ask for an export within the 14-day notice period.
+2. After the notice, a *different* platform administrator presses **Delete now**. Every record is deleted in one transaction except the subscription, its invoices and payments, which are kept for tax records. The deletion record (who, when, what) is kept.
+
+Restoring one organisation from a whole-database backup is a manual job: restore the backup into a separate database (section 5), copy that organisation's rows back, and record the request and outcome under Backup & data.
+
 Under Administration → Data protection → Retention:
 - **Former employees.** They become due for anonymisation `RETENTION_EMPLOYEE_YEARS` (default 7, minimum 5) after leaving. The minimum comes from the Employment Act s.74 and the Tax Procedures Act s.23.
 - **Unsuccessful applicants.** Their applications are purged after 12 months, or 24 months with consent.

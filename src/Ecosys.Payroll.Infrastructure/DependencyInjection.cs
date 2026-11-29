@@ -96,6 +96,7 @@ public static class DependencyInjection
         services.AddSingleton<RequestMetrics>();
         services.AddSingleton<Services.Saas.ApiCallMeter>();
         services.AddScoped<Services.Saas.UsageService>();
+        services.AddScoped<Services.Saas.TenantDeletionService>();
         if (config.GetValue("Usage:Enabled", true)) services.AddHostedService<Services.Saas.UsageJob>();
         services.AddScoped(sp => sp.GetRequiredService<Services.Saas.PlatformSettingsService>().Current());
         if (saas.Enabled && config.GetValue("Saas:BillingJobEnabled", true)) services.AddHostedService<Services.Saas.BillingJob>();

@@ -5,7 +5,7 @@ import { Badge, ErrorBox, Field, Loading, PageHead } from '../../components/ui'
 
 type Editable = {
   signupEnabled?: boolean | null; requireEmailVerification?: boolean | null; trialDays?: number | null; graceDays?: number | null; invoiceDueDays?: number | null
-  defaultPlan?: string | null; sellerName?: string | null; sellerTaxPin?: string | null; sellerAddress?: string | null; paymentInstructions?: string | null; supportEmail?: string | null
+  defaultPlan?: string | null; dataRetentionDays?: number | null; sellerName?: string | null; sellerTaxPin?: string | null; sellerAddress?: string | null; paymentInstructions?: string | null; supportEmail?: string | null
 }
 type SettingsView = {
   saasEnabled: boolean; stored: (Editable & { updatedAt?: string }) | null; defaults: Required<Editable>
@@ -109,6 +109,7 @@ function SettingsForm({ s }: { s: SettingsView }) {
           <Field label="Default plan on sign-up"><input placeholder={d.defaultPlan ?? ''} {...text('defaultPlan')} /></Field>
           <Field label="Invoice due after (days)"><input type="number" min="1" max="90" placeholder={String(d.invoiceDueDays)} {...num('invoiceDueDays')} /></Field>
           <Field label="Grace before read-only (days)"><input type="number" min="0" max="90" placeholder={String(d.graceDays)} {...num('graceDays')} /></Field>
+          <Field label="Keep records after leaving (days)"><input type="number" min="30" max="3650" placeholder={String(d.dataRetentionDays)} {...num('dataRetentionDays')} title="Before a deletion can be scheduled under Backup & data" /></Field>
         </div>
         <h4>On invoices and receipts</h4>
         <div className="form-grid">

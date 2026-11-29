@@ -48,6 +48,7 @@ import AnnouncementsPage from './pages/operator/Announcements'
 import UsagePage from './pages/operator/Usage'
 import TicketsPage, { TicketPage } from './pages/operator/Tickets'
 import HelpSupportPage from './pages/HelpSupport'
+import DataManagementPage from './pages/operator/DataManagement'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -111,6 +112,7 @@ export default function App() {
     { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
     { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage), section: 'Platform' },
     { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage), section: 'Platform' },
+    { to: '/operator/data', label: 'Backup & data', show: can(PP.DataManage) || can(PP.DataDelete), section: 'Platform' },
     { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
     { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
@@ -196,6 +198,7 @@ export default function App() {
           <Route path="/operator/tickets" element={<TicketsPage />} />
           <Route path="/operator/tickets/:id" element={<TicketPage />} />
           <Route path="/help" element={<HelpSupportPage />} />
+          <Route path="/operator/data" element={<DataManagementPage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
