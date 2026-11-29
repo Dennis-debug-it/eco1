@@ -75,6 +75,9 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
 
     public DbSet<User> Users => Set<User>();
 
+    /// <summary>The keyring this context's model encrypts with (part of the model cache key).</summary>
+    public FieldEncryptor Encryptor => encryptor;
+
     private int _isolationSuppressed;
 
     /// <summary>

@@ -272,6 +272,23 @@ if (args.FirstOrDefault() == "create-platform-admin")
     }
 }
 
+// One-off command: re-encrypt every encrypted column under the current key version, then exit (DATA-01).
+//   1. add the new key as Payroll__Encryption__Keys__2 (keep the old one) and set Payroll__Encryption__CurrentVersion=2
+//   2. docker compose run --rm payroll rotate-encryption
+//   3. when it reports nothing left on an older key, remove the old key from configuration
+if (args.FirstOrDefault() == "rotate-encryption")
+{
+    using var scope = app.Services.CreateScope();
+    var rotation = scope.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Security.EncryptionRotation>();
+    var encryptor = scope.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Security.FieldEncryptor>();
+    Console.WriteLine($"Re-encrypting under key version {encryptor.CurrentVersion} (keys configured: {string.Join(", ", encryptor.Versions.Order())})...");
+    foreach (var (table, rows) in await rotation.RotateAsync()) Console.WriteLine($"  {table,-32} {rows,8} rows");
+    var stale = (await rotation.StaleAsync()).Where(c => c.Stale > 0).ToList();
+    foreach (var c in stale) Console.WriteLine($"  still on an older key or unencrypted: {c.Table}.{c.Column} ({c.Stale})");
+    Console.WriteLine(stale.Count == 0 ? "Done. Every encrypted value uses the current key; older keys can be removed." : "Some values were not rewritten; run the command again.");
+    return stale.Count == 0 ? 0 : 1;
+}
+
 await app.RunAsync();
 return 0;
 

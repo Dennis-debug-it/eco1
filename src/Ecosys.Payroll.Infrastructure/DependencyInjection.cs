@@ -26,10 +26,8 @@ public static class DependencyInjection
 
     public static IServiceCollection AddPayrollInfrastructure(this IServiceCollection services, IConfiguration config)
     {
-        var key = config["Payroll:Encryption:Key"];
-        if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException("Payroll:Encryption:Key must be configured (base64, 32 bytes). Generate one with FieldEncryptor.GenerateKey().");
-        services.AddSingleton(new FieldEncryptor(key));
+        services.AddSingleton(FieldEncryptor.FromConfiguration(config));
+        services.AddScoped<EncryptionRotation>();
 
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
@@ -37,7 +35,8 @@ public static class DependencyInjection
         services.AddDbContext<PayrollDbContext>((sp, o) =>
         {
             o.UseNpgsql(PayrollConnectionString(config), npg => npg.MigrationsHistoryTable("__ef_migrations", "payroll"))
-             .UseSnakeCaseNamingConvention();
+             .UseSnakeCaseNamingConvention()
+             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, EncryptorModelCacheKeyFactory>();
         });
 
         services.AddSingleton<IPayrollCalculator, KenyaPayrollCalculator>();
