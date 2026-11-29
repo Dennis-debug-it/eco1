@@ -15,6 +15,8 @@ public partial class PayrollDbContext
     public DbSet<Domain.Organisation.PlatformSettings> PlatformSettings => Set<Domain.Organisation.PlatformSettings>();
     public DbSet<VatRateVersion> VatRateVersions => Set<VatRateVersion>();
     public DbSet<Domain.Identity.SupportAccessGrant> SupportAccessGrants => Set<Domain.Identity.SupportAccessGrant>();
+    public DbSet<Domain.Organisation.Announcement> Announcements => Set<Domain.Organisation.Announcement>();
+    public DbSet<Domain.Organisation.AnnouncementDismissal> AnnouncementDismissals => Set<Domain.Organisation.AnnouncementDismissal>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
@@ -55,6 +57,14 @@ public partial class PayrollDbContext
             e.Property(x => x.Rate).HasPrecision(6, 4);
             e.HasQueryFilter(x => !x.IsDeleted);
         });
+        b.Entity<Domain.Organisation.Announcement>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.Property(x => x.PlanCodes).HasColumnType("jsonb");
+            e.Property(x => x.TenantIds).HasColumnType("jsonb");
+            e.HasIndex(x => new { x.Status, x.StartsAt });
+        });
+        TenantEntity<Domain.Organisation.AnnouncementDismissal>(b, e => e.HasIndex(x => new { x.UserId, x.AnnouncementId }).IsUnique());
         // Platform-level, one row: not a tenant's record.
         b.Entity<Domain.Organisation.PlatformSettings>(e =>
         {

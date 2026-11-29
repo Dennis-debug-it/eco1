@@ -43,6 +43,8 @@ import MonitoringPage from './pages/operator/Monitoring'
 import ReferenceDataPage from './pages/operator/ReferenceData'
 import { roleLabel } from './pages/operator/shared'
 import { PendingSupportAlert, SupportBanner } from './components/SupportAccess'
+import { AnnouncementBanners, WhatsNewPage } from './components/Announcements'
+import AnnouncementsPage from './pages/operator/Announcements'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -103,6 +105,7 @@ export default function App() {
     { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
+    { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage), section: 'Platform' },
     { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
     { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
@@ -131,6 +134,7 @@ export default function App() {
     { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage), section: 'Administration' },
     { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage), section: 'Administration' },
     { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage), section: 'Administration' },
+    { to: '/whats-new', label: "What's new", show: true, section: 'Administration' },
   ]
 
   return (
@@ -163,6 +167,7 @@ export default function App() {
         </header>}
         {user.support && <SupportBanner support={user.support} />}
         {!user.support && can(P.SupportApprove) && <PendingSupportAlert />}
+        {!operatorOnly && <AnnouncementBanners />}
         {b?.maintenance && <div className="alert warn" role="status"><b>Maintenance in progress.</b> {b.maintenance.message} You can still view and export your records; changes are paused until it ends.</div>}
         {b && <SubscriptionBanner status={b} admin={can(P.BillingManage)} />}
         {migration.data?.inMigration && <div className="alert info" role="status">Migration mode: payroll can be calculated and compared with the old system, but not approved, paid or filed until go-live is signed. <NavLink to="/migration">Data migration</NavLink></div>}
@@ -180,6 +185,8 @@ export default function App() {
           <Route path="/operator/security" element={<SecurityAuditPage />} />
           <Route path="/operator/monitoring" element={<MonitoringPage />} />
           <Route path="/operator/reference" element={<ReferenceDataPage />} />
+          <Route path="/operator/announcements" element={<AnnouncementsPage />} />
+          <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />

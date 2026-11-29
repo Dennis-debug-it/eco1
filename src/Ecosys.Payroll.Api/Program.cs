@@ -162,6 +162,7 @@ api.MapOffers();
 api.MapContracts();
 api.MapIntegrations();
 api.MapSupportAccess();
+api.MapAnnouncements();
 app.MapPlatform();
 app.MapPublicApi();
 
