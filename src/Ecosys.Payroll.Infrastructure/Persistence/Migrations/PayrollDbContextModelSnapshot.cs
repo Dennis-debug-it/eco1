@@ -33,6 +33,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<decimal?>("AnnualDiscountPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("annual_discount_percent");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasColumnType("text")
@@ -104,6 +109,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("PricePerAdditionalEmployee")
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("price_per_additional_employee");
+
+                    b.Property<decimal?>("QuarterlyDiscountPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("quarterly_discount_percent");
 
                     b.Property<int>("SortOrder")
                         .HasColumnType("integer")
@@ -189,6 +199,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("grace_days_override");
 
+                    b.Property<string>("Interval")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("interval");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -208,6 +223,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<int?>("MaxUsersOverride")
                         .HasColumnType("integer")
                         .HasColumnName("max_users_override");
+
+                    b.Property<string>("NextInterval")
+                        .HasColumnType("text")
+                        .HasColumnName("next_interval");
 
                     b.Property<Guid>("PlanId")
                         .HasColumnType("uuid")
@@ -229,6 +248,14 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
+
+                    b.Property<DateOnly?>("TermEnd")
+                        .HasColumnType("date")
+                        .HasColumnName("term_end");
+
+                    b.Property<DateOnly?>("TermStart")
+                        .HasColumnType("date")
+                        .HasColumnName("term_start");
 
                     b.Property<DateOnly?>("TrialEndsOn")
                         .HasColumnType("date")
@@ -308,6 +335,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("IssuedOn")
                         .HasColumnType("date")
                         .HasColumnName("issued_on");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
 
                     b.Property<string>("Lines")
                         .IsRequired()
@@ -399,9 +431,9 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.HasIndex("Status", "DueOn")
                         .HasDatabaseName("ix_subscription_invoices_status_due_on");
 
-                    b.HasIndex("SubscriptionId", "PeriodStart")
+                    b.HasIndex("SubscriptionId", "PeriodStart", "Kind")
                         .IsUnique()
-                        .HasDatabaseName("ix_subscription_invoices_subscription_id_period_start");
+                        .HasDatabaseName("ix_subscription_invoices_subscription_id_period_start_kind");
 
                     b.ToTable("subscription_invoices", (string)null);
                 });

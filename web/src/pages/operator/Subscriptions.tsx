@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
-import { featureLabel, priceLine, type PlanView } from '../../lib/billing'
+import { featureLabel, priceLine, termLine, type PlanView } from '../../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../../components/ui'
 import { Link } from 'react-router-dom'
 import { usePlans, type InvoiceRow } from './shared'
@@ -81,7 +81,7 @@ function PaymentDialog({ inv, onClose }: { inv: InvoiceRow; onClose: () => void 
   )
 }
 
-const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, maxUsers: null as number | null, features: [] as string[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
+const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, maxUsers: null as number | null, quarterlyDiscountPercent: null as number | null, annualDiscountPercent: null as number | null, features: [] as string[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
 
 function Plans() {
   const { can } = useAuth()
@@ -96,9 +96,9 @@ function Plans() {
       {q.isLoading ? <Loading /> : <div className="table-wrap"><table>
         <thead><tr><th>Plan</th><th>Price</th><th>Limits</th><th>Features</th><th>Visibility</th><th className="num">Subscribers</th><th /></tr></thead>
         <tbody>{q.data?.map(({ plan: p, subscribers }) => <tr key={p.id}>
-          <td><b>{p.name}</b><div className="mono small muted">{p.code}</div></td><td className="small" style={{ whiteSpace: 'normal' }}>{priceLine(p)}</td>
+          <td><b>{p.name}</b><div className="mono small muted">{p.code}</div></td><td className="small" style={{ whiteSpace: 'normal', minWidth: 240 }}>{priceLine(p)}{termLine(p) && <div className="muted">{termLine(p)}</div>}</td>
           <td className="small">{p.maxEmployees ?? '∞'} employees · {p.maxLegalEntities ?? '∞'} companies · {p.maxUsers ?? '∞'} staff accounts</td>
-          <td className="small">{p.features.map(f => featureLabel[f] ?? f).join(', ') || '—'}</td>
+          <td className="small" style={{ whiteSpace: 'normal', minWidth: 220 }}>{p.features.map(f => featureLabel[f] ?? f).join(', ') || '—'}</td>
           <td>{!p.isActive ? <Badge status="Cancelled">Retired</Badge> : p.isPublic ? <Badge status="Active">Public</Badge> : <Badge status="neutral">Private</Badge>}</td>
           <td className="num">{subscribers}</td><td>{edits && <button className="btn sm" onClick={() => setEdit(p)}>Edit</button>}</td>
         </tr>)}</tbody>
@@ -112,7 +112,7 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
   const [f, setF] = useState(plan ? { ...blankPlan, ...plan, description: plan.description ?? '' } : blankPlan)
   const save = useMutation({ mutationFn: () => plan ? api.put(`/api/platform/plans/${plan.id}`, f) : api.post('/api/platform/plans', f), onSuccess: onClose })
   const num = (k: 'monthlyBaseFee' | 'includedEmployees' | 'pricePerAdditionalEmployee' | 'sortOrder') => (e: { target: { value: string } }) => setF({ ...f, [k]: Number(e.target.value) })
-  const opt = (k: 'maxEmployees' | 'maxLegalEntities' | 'maxUsers') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) })
+  const opt = (k: 'maxEmployees' | 'maxLegalEntities' | 'maxUsers' | 'quarterlyDiscountPercent' | 'annualDiscountPercent') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) })
   return (
     <Modal title={plan ? `Edit ${plan.name}` : 'New plan'} onClose={onClose}>
       <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
@@ -127,6 +127,8 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
           <Field label="Employee limit (empty = none)"><input type="number" min="1" value={f.maxEmployees ?? ''} onChange={opt('maxEmployees')} /></Field>
           <Field label="Company limit (empty = none)"><input type="number" min="1" value={f.maxLegalEntities ?? ''} onChange={opt('maxLegalEntities')} /></Field>
           <Field label="Staff account limit (empty = none)"><input type="number" min="1" value={f.maxUsers ?? ''} onChange={opt('maxUsers')} title="Users with any role besides Employee. Self-service accounts are free." /></Field>
+          <Field label="Quarterly discount % (empty = not offered)"><input type="number" min="0" max="50" step="0.5" value={f.quarterlyDiscountPercent ?? ''} onChange={opt('quarterlyDiscountPercent')} title="Off the base fee when a quarter is paid up front. 0 offers quarterly billing with no discount." /></Field>
+          <Field label="Annual discount % (empty = not offered)"><input type="number" min="0" max="50" step="0.5" value={f.annualDiscountPercent ?? ''} onChange={opt('annualDiscountPercent')} title="Off the base fee when a year is paid up front." /></Field>
           <Field label="Sort order"><input type="number" value={f.sortOrder} onChange={num('sortOrder')} /></Field>
         </div>
         <Field label="Description"><input value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
@@ -145,7 +147,7 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
 
 type SubscriptionRow = {
   tenantId: string; name: string; slug: string; plan: string; status: string; trialEndsOn?: string; currentPeriodStart?: string; currentPeriodEnd?: string
-  cancelAtPeriodEnd: boolean; suspensionReason?: string; graceDays: number; customGrace: boolean; nextDate?: string
+  cancelAtPeriodEnd: boolean; suspensionReason?: string; graceDays: number; customGrace: boolean; nextDate?: string; interval: string; nextInterval?: string | null; termEnd?: string
 }
 
 /** Every customer's commercial position, soonest decision first. */
@@ -159,10 +161,11 @@ function SubscriptionList() {
       </select></div>
       <ErrorBox error={q.error} />
       {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No subscriptions.</Empty> : <div className="table-wrap"><table>
-        <thead><tr><th>Organisation</th><th>Plan</th><th>Status</th><th>Next</th><th>Payment terms</th></tr></thead>
+        <thead><tr><th>Organisation</th><th>Plan</th><th>Billed</th><th>Status</th><th>Next</th><th>Payment terms</th></tr></thead>
         <tbody>{q.data.map(s => <tr key={s.tenantId}>
           <td><Link to={`/operator/organisations/${s.tenantId}`}>{s.name}</Link><div className="mono small muted">{s.slug}</div></td>
           <td>{s.plan}</td>
+          <td>{s.interval}{s.nextInterval && <div className="small muted">then {s.nextInterval.toLowerCase()}</div>}</td>
           <td><Badge status={s.status} />{s.suspensionReason && <div className="small muted">{s.suspensionReason}</div>}</td>
           <td>{!s.nextDate ? '—' : s.status === 'Trialing' ? <>Trial ends {fmt.date(s.nextDate)}</> : <>{s.cancelAtPeriodEnd ? 'Ends' : 'Renews'} {fmt.date(s.nextDate)}</>}</td>
           <td>{s.graceDays} days' grace{s.customGrace && <span className="small muted"> (agreed)</span>}</td>

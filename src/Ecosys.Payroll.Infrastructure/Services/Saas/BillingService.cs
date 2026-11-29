@@ -61,10 +61,12 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                         sub.Status = SubscriptionStatus.Active;
                         sub.CurrentPeriodStart = trialEnd.AddDays(1);
                         sub.CurrentPeriodEnd = trialEnd.AddDays(1).AddMonths(1).AddDays(-1);
-                        Audit(sub.TenantId, "billing.trial.converted", sub.Id, new { plan = plan.Code });
-                        await NotifyAsync(sub, "billing.trial.converted", "Your Ecosys Payroll subscription has started",
-                            $"Your free trial has ended and your {plan.Name} subscription is now active. Your first invoice will be issued on {sub.CurrentPeriodEnd.Value.AddDays(1):d MMM yyyy}.", ct);
+                        Audit(sub.TenantId, "billing.trial.converted", sub.Id, new { plan = plan.Code, interval = sub.Interval.ToString() });
+                        await NotifyAsync(sub, "billing.trial.converted", "Your Ecosys Payroll subscription has started", sub.Interval == BillingInterval.Monthly
+                            ? $"Your free trial has ended and your {plan.Name} subscription is now active. Your first invoice will be issued on {sub.CurrentPeriodEnd.Value.AddDays(1):d MMM yyyy}."
+                            : $"Your free trial has ended and your {plan.Name} subscription is now active, billed {sub.Interval.ToString().ToLowerInvariant()}. The invoice for the base fee is issued today; employees above the {plan.IncludedEmployees} included are invoiced monthly.", ct);
                         converted++;
+                        if (await StartTermAsync(sub, plan, sub.CurrentPeriodStart.Value, today, ct)) issued++;
                     }
                     else
                     {
@@ -82,16 +84,17 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                 }
             }
 
-            // Monthly billing in arrears: invoice each period that has ended, then move to the next one.
+            // Monthly billing in arrears: invoice each period that has ended, then move to the next one. A month inside a
+            // prepaid quarterly or annual term owes only for employees above the included number.
             while (sub.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue && sub.CurrentPeriodEnd is { } end && end < today)
             {
                 var start = sub.CurrentPeriodStart ?? end.AddMonths(-1).AddDays(1);
-                if (!await db.SubscriptionInvoices.AnyAsync(i => i.SubscriptionId == sub.Id && i.PeriodStart == start, ct))
-                {
-                    await IssueInvoiceAsync(sub, plan, start, end, issuedOn: today, ct);
+                var prepaid = sub.Interval != BillingInterval.Monthly && sub.TermStart <= start && end <= sub.TermEnd;
+                if (!await db.SubscriptionInvoices.AnyAsync(i => i.SubscriptionId == sub.Id && i.PeriodStart == start && i.Kind == InvoiceKind.Period, ct)
+                    && await IssueInvoiceAsync(sub, plan, start, end, issuedOn: today, includeBaseFee: !prepaid, ct))
                     issued++;
-                }
-                if (sub.CancelAtPeriodEnd)
+                // A cancellation takes effect when what was paid for runs out: the month, or the prepaid term.
+                if (sub.CancelAtPeriodEnd && (sub.Interval == BillingInterval.Monthly || sub.TermEnd is null || end >= sub.TermEnd))
                 {
                     sub.Status = SubscriptionStatus.Cancelled; sub.CancelledAt = DateTimeOffset.UtcNow; sub.CancelAtPeriodEnd = false;
                     Audit(sub.TenantId, "billing.cancellation.effective", sub.Id, new { periodEnd = end });
@@ -102,6 +105,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                 }
                 sub.CurrentPeriodStart = end.AddDays(1);
                 sub.CurrentPeriodEnd = end.AddDays(1).AddMonths(1).AddDays(-1);
+                if (await RenewAsync(sub, plan, end.AddDays(1), today, ct)) issued++;
             }
         }
         await db.SaveChangesAsync(ct);
@@ -133,11 +137,62 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         return new BillingCycleResult(converted, expired, issued, pastDue, suspended, cancelled, reminders);
     }
 
-    private async Task IssueInvoiceAsync(Subscription sub, Plan plan, DateOnly start, DateOnly end, DateOnly issuedOn, CancellationToken ct)
+    /// <summary>
+    /// At a month boundary: applies a pending interval change once the prepaid term (if any) is over, then starts the next
+    /// quarterly or annual term with its up-front invoice. Returns whether an invoice was issued.
+    /// </summary>
+    private async Task<bool> RenewAsync(Subscription sub, Plan plan, DateOnly nextStart, DateOnly today, CancellationToken ct)
+    {
+        var termOver = sub.TermEnd is null || nextStart > sub.TermEnd;
+        if (sub.NextInterval is { } next && (sub.Interval == BillingInterval.Monthly || termOver))
+        {
+            Audit(sub.TenantId, "billing.interval.changed", sub.Id, new { from = sub.Interval.ToString(), to = next.ToString(), effectiveFrom = nextStart });
+            sub.Interval = next; sub.NextInterval = null; sub.TermStart = null; sub.TermEnd = null;
+            termOver = true;
+        }
+        if (sub.Interval == BillingInterval.Monthly || !termOver) return false;
+        if (!plan.Offers(sub.Interval))
+        {
+            // The plan stopped offering this interval: carry on monthly rather than bill a term at a price nobody set.
+            Audit(sub.TenantId, "billing.interval.changed", sub.Id, new { from = sub.Interval.ToString(), to = nameof(BillingInterval.Monthly), reason = "Plan no longer offers it" });
+            sub.Interval = BillingInterval.Monthly; sub.TermStart = null; sub.TermEnd = null;
+            return false;
+        }
+        return await StartTermAsync(sub, plan, nextStart, today, ct);
+    }
+
+    /// <summary>Starts a quarterly or annual term on <paramref name="start"/> and invoices its base fee in advance. Idempotent per term.</summary>
+    private async Task<bool> StartTermAsync(Subscription sub, Plan plan, DateOnly start, DateOnly issuedOn, CancellationToken ct)
+    {
+        if (sub.Interval == BillingInterval.Monthly) return false;
+        var end = start.AddMonths(sub.Interval.Months()).AddDays(-1);
+        sub.TermStart = start; sub.TermEnd = end;
+        if (await db.SubscriptionInvoices.AnyAsync(i => i.SubscriptionId == sub.Id && i.PeriodStart == start && i.Kind == InvoiceKind.Term, ct)) return false;
+        var vatRate = settings.VatRateOn(issuedOn);
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Term(plan, sub.Interval, vatRate, start, end);
+        var inv = new SubscriptionInvoice
+        {
+            TenantId = sub.TenantId, SubscriptionId = sub.Id, Kind = InvoiceKind.Term, Number = await db.NextInvoiceNumberAsync(ct), PlanCode = plan.Code, PlanName = plan.Name,
+            PeriodStart = start, PeriodEnd = end, IssuedOn = issuedOn, DueOn = issuedOn.AddDays(_options.InvoiceDueDays), Currency = plan.Currency,
+            Lines = lines, BillableEmployees = plan.IncludedEmployees, Subtotal = subtotal, VatRate = vatRate, Vat = vat, Total = total,
+            BillingName = sub.BillingName, BillingTaxPin = sub.BillingTaxPin,
+        };
+        if (total == 0) { inv.Status = InvoiceStatus.Paid; inv.PaidAt = DateTimeOffset.UtcNow; }
+        db.SubscriptionInvoices.Add(inv);
+        Audit(sub.TenantId, "billing.invoice.issued", inv.Id, new { inv.Number, inv.Total, term = $"{start:yyyy-MM-dd}/{end:yyyy-MM-dd}", interval = sub.Interval.ToString() });
+        if (total > 0)
+            await NotifyAsync(sub, "billing.invoice", $"Ecosys Payroll invoice {inv.Number}",
+                $"Invoice {inv.Number} for {inv.Currency} {inv.Total:N2} covers the {plan.Name} base fee for {start:d MMM yyyy} – {end:d MMM yyyy}, paid in advance, and is due by {inv.DueOn:d MMM yyyy}. {_options.PaymentInstructions}", ct);
+        return true;
+    }
+
+    /// <summary>Invoices one ended month in arrears. Returns false (and issues nothing) when nothing is owed for it.</summary>
+    private async Task<bool> IssueInvoiceAsync(Subscription sub, Plan plan, DateOnly start, DateOnly end, DateOnly issuedOn, bool includeBaseFee, CancellationToken ct)
     {
         var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && SubscriptionService.CountedStatuses.Contains(e.Status), ct);
         var vatRate = settings.VatRateOn(issuedOn); // the rate in force when the invoice is issued
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end);
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee);
+        if (!includeBaseFee && lines.Count == 0) return false; // a prepaid month with nobody above the included employees
         var inv = new SubscriptionInvoice
         {
             TenantId = sub.TenantId, SubscriptionId = sub.Id, Number = await db.NextInvoiceNumberAsync(ct), PlanCode = plan.Code, PlanName = plan.Name,
@@ -151,6 +206,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         if (total > 0)
             await NotifyAsync(sub, "billing.invoice", $"Ecosys Payroll invoice {inv.Number}",
                 $"Invoice {inv.Number} for {start:d MMM} – {end:d MMM yyyy} is ready: {inv.Currency} {total:N2} including VAT, due {inv.DueOn:d MMM yyyy}. View or download it at {PortalUrl}/billing. {_options.PaymentInstructions}", ct);
+        return true;
     }
 
     // ------------------------------------------------------------------ Payments
@@ -249,12 +305,22 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         else
         {
             sub.CancelAtPeriodEnd = true;
-            Audit(tenantId, "billing.subscription.cancel_scheduled", sub.Id, new { reason = sub.CancellationReason, endsOn = sub.CurrentPeriodEnd });
+            Audit(tenantId, "billing.subscription.cancel_scheduled", sub.Id, new { reason = sub.CancellationReason, endsOn = sub.PaidThrough });
             await NotifyAsync(sub, "billing.cancel_scheduled", "Your Ecosys Payroll subscription will end",
-                $"Your subscription will end on {sub.CurrentPeriodEnd:d MMM yyyy}: {sub.CancellationReason}. Everything works until then; afterwards the account becomes read-only and your records stay available to export.", ct);
+                $"Your subscription will end on {sub.PaidThrough:d MMM yyyy}: {sub.CancellationReason}. Everything works until then; afterwards the account becomes read-only and your records stay available to export.", ct);
         }
         await db.SaveChangesAsync(ct);
         return sub;
+    }
+
+    /// <summary>The operator changing how a customer's base fee is billed; same timing as the customer's own change.</summary>
+    public async Task<(Subscription Sub, DateOnly? EffectiveFrom)> SetIntervalAsync(Guid tenantId, BillingInterval interval, CancellationToken ct)
+    {
+        var sub = await RequireAsync(tenantId, ct);
+        var from = await subscriptions.ScheduleIntervalAsync(sub, interval, ct);
+        Audit(tenantId, "billing.interval.scheduled", sub.Id, new { interval = interval.ToString(), from });
+        await db.SaveChangesAsync(ct);
+        return (sub, from);
     }
 
     public async Task<Subscription> SetGraceDaysAsync(Guid tenantId, int? days, string? reason, CancellationToken ct)
@@ -315,15 +381,19 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     }
 
     /// <summary>Puts an operator-managed tenant (no subscription yet) onto a plan, active from today.</summary>
-    public async Task<Subscription> StartSubscriptionAsync(Guid tenantId, string planCode, DateOnly today, CancellationToken ct)
+    public async Task<Subscription> StartSubscriptionAsync(Guid tenantId, string planCode, DateOnly today, CancellationToken ct, BillingInterval interval = BillingInterval.Monthly)
     {
         db.IgnoreTenantFilter = true;
         if (await db.Subscriptions.AnyAsync(s => s.TenantId == tenantId, ct)) throw new InvalidStateException("The organisation already has a subscription.");
         if (!await db.Tenants.AnyAsync(t => t.Id == tenantId, ct)) throw new NotFoundException("Tenant", tenantId);
         var sub = new Subscription { TenantId = tenantId, Status = SubscriptionStatus.Active, ActivatedAt = DateTimeOffset.UtcNow, CurrentPeriodStart = today, CurrentPeriodEnd = today.AddMonths(1).AddDays(-1) };
         await subscriptions.ApplyPlanAsync(sub, planCode, operatorAssigned: true, ct);
+        var plan = await db.Plans.IgnoreQueryFilters().FirstAsync(p => p.Id == sub.PlanId, ct);
+        if (!plan.Offers(interval)) throw new DomainException($"The {plan.Name} plan isn't offered {interval.ToString().ToLowerInvariant()}.", "VALIDATION");
+        sub.Interval = interval;
         db.Subscriptions.Add(sub);
-        Audit(tenantId, "billing.subscription.started", sub.Id, new { plan = planCode });
+        Audit(tenantId, "billing.subscription.started", sub.Id, new { plan = planCode, interval = interval.ToString() });
+        await StartTermAsync(sub, plan, today, today, ct);
         await db.SaveChangesAsync(ct);
         return sub;
     }

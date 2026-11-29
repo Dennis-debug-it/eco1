@@ -4,6 +4,7 @@ import { api } from './api'
 export type PlanView = {
   id: string; code: string; name: string; description?: string; currency: string; monthlyBaseFee: number; includedEmployees: number; pricePerAdditionalEmployee: number
   maxEmployees?: number | null; maxLegalEntities?: number | null; maxUsers?: number | null; features: string[]; isPublic: boolean; isActive: boolean; sortOrder: number
+  quarterlyDiscountPercent?: number | null; annualDiscountPercent?: number | null
 }
 
 export type BillingStatus = {
@@ -48,3 +49,20 @@ export function limitsLine(p: PlanView) {
   const users = p.maxUsers ? `, ${p.maxUsers} staff accounts` : ''
   return `${emp}, ${le}${users}`
 }
+
+export type Interval = 'Monthly' | 'Quarterly' | 'Annual'
+export const intervalLabel: Record<Interval, string> = { Monthly: 'Monthly', Quarterly: 'Quarterly', Annual: 'Annual' }
+
+/** How the plan can be billed: monthly always; quarterly and annual when the plan sets a discount for them (0 included). */
+export function intervalsOf(p: PlanView): Interval[] {
+  return ['Monthly', ...(p.quarterlyDiscountPercent != null ? ['Quarterly' as const] : []), ...(p.annualDiscountPercent != null ? ['Annual' as const] : [])]
+}
+
+/** "Quarterly: 10% off the base fee · Annual: 15% off", or '' when the plan is monthly only. */
+export function termLine(p: PlanView) {
+  const part = (label: string, pct?: number | null) => pct == null ? null : `${label}: ${pct ? `${pct}% off the base fee` : 'base fee in advance'}`
+  return [part('Quarterly', p.quarterlyDiscountPercent), part('Annual', p.annualDiscountPercent)].filter(Boolean).join(' · ')
+}
+
+/** What paying a term up front means, for forms. */
+export const intervalExplainer = 'Quarterly and annual billing invoice the base fee for the whole term in advance, at the plan\'s discount. Employees above the included number are still invoiced monthly in arrears.'

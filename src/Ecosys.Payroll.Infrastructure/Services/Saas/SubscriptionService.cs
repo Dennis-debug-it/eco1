@@ -24,19 +24,54 @@ public sealed record Entitlements(bool Managed, SubscriptionStatus? Status, stri
 /// <summary>Pure invoice arithmetic, so prices can be checked by hand: base fee covers the included employees, each one above is charged, then VAT.</summary>
 public static class InvoiceCalculator
 {
-    public static (List<InvoiceLine> Lines, decimal Subtotal, decimal Vat, decimal Total) Calculate(Plan plan, int headcount, decimal vatRate, DateOnly periodStart, DateOnly periodEnd)
+    /// <summary>
+    /// One month in arrears. <paramref name="includeBaseFee"/> is false for a month inside a prepaid quarterly or annual
+    /// term, whose base fee was invoiced up front: only employees above the included number are charged.
+    /// </summary>
+    public static (List<InvoiceLine> Lines, decimal Subtotal, decimal Vat, decimal Total) Calculate(Plan plan, int headcount, decimal vatRate, DateOnly periodStart, DateOnly periodEnd, bool includeBaseFee = true)
     {
         var r = RoundingRule.Default;
-        var lines = new List<InvoiceLine>
-        {
-            new() { Description = $"{plan.Name} plan, {periodStart:d MMM yyyy} – {periodEnd:d MMM yyyy} (includes {plan.IncludedEmployees} employees)", Quantity = 1, UnitPrice = plan.MonthlyBaseFee, Amount = r.Apply(plan.MonthlyBaseFee) },
-        };
+        var lines = new List<InvoiceLine>();
+        if (includeBaseFee)
+            lines.Add(new() { Description = $"{plan.Name} plan, {periodStart:d MMM yyyy} – {periodEnd:d MMM yyyy} (includes {plan.IncludedEmployees} employees)", Quantity = 1, UnitPrice = plan.MonthlyBaseFee, Amount = r.Apply(plan.MonthlyBaseFee) });
         var extra = Math.Max(0, headcount - plan.IncludedEmployees);
         if (extra > 0)
             lines.Add(new InvoiceLine { Description = $"Additional employees ({headcount} on the books)", Quantity = extra, UnitPrice = plan.PricePerAdditionalEmployee, Amount = r.Apply(extra * plan.PricePerAdditionalEmployee) });
         var subtotal = lines.Sum(l => l.Amount);
         var vat = r.Apply(subtotal * vatRate);
         return (lines, subtotal, vat, subtotal + vat);
+    }
+
+    /// <summary>
+    /// A quarter's or year's base fee, invoiced at the start of the term: the monthly base fee for each month, less the
+    /// plan's up-front discount, shown as its own line so the customer sees what they saved.
+    /// </summary>
+    public static (List<InvoiceLine> Lines, decimal Subtotal, decimal Vat, decimal Total) Term(Plan plan, BillingInterval interval, decimal vatRate, DateOnly termStart, DateOnly termEnd)
+    {
+        var r = RoundingRule.Default;
+        var months = interval.Months();
+        var pct = plan.DiscountPercent(interval) ?? 0m;
+        var gross = r.Apply(plan.MonthlyBaseFee * months);
+        var lines = new List<InvoiceLine>
+        {
+            new() { Description = $"{plan.Name} plan, {interval.ToString().ToLowerInvariant()} {termStart:d MMM yyyy} – {termEnd:d MMM yyyy}: base fee for {months} months, paid in advance (includes {plan.IncludedEmployees} employees)", Quantity = months, UnitPrice = plan.MonthlyBaseFee, Amount = gross },
+        };
+        if (pct > 0 && gross > 0)
+        {
+            var discount = r.Apply(gross * pct / 100m);
+            lines.Add(new InvoiceLine { Description = $"{interval} payment discount ({pct:0.##}%)", Quantity = 1, UnitPrice = -discount, Amount = -discount });
+        }
+        var subtotal = lines.Sum(l => l.Amount);
+        var vat = r.Apply(subtotal * vatRate);
+        return (lines, subtotal, vat, subtotal + vat);
+    }
+
+    /// <summary>Monthly recurring revenue before VAT: the base fee spread over the term, after any discount, plus extra employees.</summary>
+    public static decimal MonthlyRecurring(Plan plan, int headcount, BillingInterval interval)
+    {
+        var r = RoundingRule.Default;
+        var pct = interval == BillingInterval.Monthly ? 0m : plan.DiscountPercent(interval) ?? 0m;
+        return r.Apply(plan.MonthlyBaseFee * (1 - pct / 100m)) + r.Apply(Math.Max(0, headcount - plan.IncludedEmployees) * plan.PricePerAdditionalEmployee);
     }
 }
 
@@ -122,7 +157,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
     /// Confirms billing details. During a trial, billing starts when the trial ends. A suspended (trial ended, or
     /// manually suspended with nothing overdue) or cancelled account is reactivated at once and a new period starts today.
     /// </summary>
-    public async Task<Subscription> ActivateAsync(string billingName, string billingEmail, string? taxPin, string? address, string? planCode, DateOnly today, CancellationToken ct)
+    public async Task<Subscription> ActivateAsync(string billingName, string billingEmail, string? taxPin, string? address, string? planCode, DateOnly today, CancellationToken ct, BillingInterval? interval = null)
     {
         tenant.Require(Permissions.BillingManage);
         var sub = await RequireOwnAsync(ct);
@@ -132,6 +167,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         if (pin is not null && !KenyaIdentifiers.IsValidPin(pin, individual: false) && !KenyaIdentifiers.IsValidPin(pin, individual: true))
             throw new DomainException("The KRA PIN should look like P051234567A.", "VALIDATION");
         if (!string.IsNullOrWhiteSpace(planCode)) await ApplyPlanAsync(sub, planCode, operatorAssigned: false, ct);
+        if (interval is { } chosen) await ScheduleIntervalAsync(sub, chosen, ct);
 
         if (sub.Status == SubscriptionStatus.Suspended && await db.SubscriptionInvoices.Where(i => i.SubscriptionId == sub.Id && i.Status == InvoiceStatus.Open).OrderBy(i => i.DueOn).FirstOrDefaultAsync(ct) is { } unpaid)
             throw new InvalidStateException($"Pay invoice {unpaid.Number} first. The account reopens as soon as the payment is recorded.");
@@ -158,6 +194,8 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         tenant.Require(Permissions.BillingManage);
         var sub = await RequireOwnAsync(ct);
         if (sub.IsReadOnly) throw new InvalidStateException("Reactivate the account before changing plan.");
+        if (sub.Interval != BillingInterval.Monthly && sub.TermEnd is { } termEnd && termEnd >= BusinessClock.Today())
+            throw new InvalidStateException($"Your {sub.Interval.ToString().ToLowerInvariant()} term is paid up to {termEnd:d MMM yyyy}. You can change plan for the next term, or contact {_options.SupportEmail ?? "support"} to change sooner.");
         var from = await db.Plans.IgnoreQueryFilters().Where(p => p.Id == sub.PlanId).Select(p => p.Code).FirstAsync(ct);
         await ApplyPlanAsync(sub, planCode, operatorAssigned: false, ct);
         audit.Record("billing.plan.changed", nameof(Subscription), sub.Id, new { from, to = planCode });
@@ -171,6 +209,8 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         var code = planCode.Trim().ToLowerInvariant();
         var plan = await db.Plans.FirstOrDefaultAsync(p => p.Code == code && p.IsActive, ct) ?? throw new DomainException($"There is no plan '{planCode}'.", "VALIDATION");
         if (!plan.IsPublic && !operatorAssigned) throw new DomainException($"The {plan.Name} plan is arranged with our sales team.", "VALIDATION");
+        foreach (var i in new[] { sub.Interval, sub.NextInterval ?? BillingInterval.Monthly }.Where(i => i != BillingInterval.Monthly && !plan.Offers(i)))
+            throw new DomainException($"The {plan.Name} plan isn't offered {i.ToString().ToLowerInvariant()}. Switch to monthly billing first.", "VALIDATION");
         var was = db.IgnoreTenantFilter;
         db.IgnoreTenantFilter = true;
         try
@@ -188,6 +228,37 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         }
         finally { db.IgnoreTenantFilter = was; }
         sub.PlanId = plan.Id;
+    }
+
+    /// <summary>The customer choosing how the base fee is billed. See <see cref="ScheduleIntervalAsync"/> for when it applies.</summary>
+    public async Task<(Subscription Sub, DateOnly? EffectiveFrom)> ChangeIntervalAsync(BillingInterval interval, CancellationToken ct)
+    {
+        tenant.Require(Permissions.BillingManage);
+        var sub = await RequireOwnAsync(ct);
+        if (sub.IsReadOnly) throw new InvalidStateException("Reactivate the account before changing how it is billed.");
+        var from = await ScheduleIntervalAsync(sub, interval, ct);
+        audit.Record("billing.interval.scheduled", nameof(Subscription), sub.Id, new { interval = interval.ToString(), from });
+        await db.SaveChangesAsync(ct);
+        return (sub, from);
+    }
+
+    /// <summary>
+    /// Sets the billing interval: at once during the trial (it applies when billing starts), otherwise at the next renewal:
+    /// the end of a prepaid term, or the next month for monthly billing. Choosing the current interval drops a pending change.
+    /// Returns the date it takes effect. The caller audits and saves.
+    /// </summary>
+    internal async Task<DateOnly?> ScheduleIntervalAsync(Subscription sub, BillingInterval interval, CancellationToken ct)
+    {
+        var plan = await db.Plans.IgnoreQueryFilters().FirstAsync(p => p.Id == sub.PlanId, ct);
+        if (!plan.Offers(interval)) throw new DomainException($"The {plan.Name} plan isn't offered {interval.ToString().ToLowerInvariant()}.", "VALIDATION");
+        if (sub.InTrialStage || sub.CurrentPeriodStart is null)
+        {
+            sub.Interval = interval; sub.NextInterval = null;
+            return sub.TrialEndsOn?.AddDays(1);
+        }
+        if (interval == sub.Interval) { sub.NextInterval = null; return null; }
+        sub.NextInterval = interval;
+        return (sub.Interval != BillingInterval.Monthly && sub.TermEnd is { } t ? t : sub.CurrentPeriodEnd)?.AddDays(1);
     }
 
     public async Task<Subscription> CancelAsync(string? reason, CancellationToken ct)
@@ -227,8 +298,19 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         var end = sub.CurrentPeriodEnd ?? start.AddMonths(1).AddDays(-1);
         var headcount = await HeadcountAsync(ct);
         var vatRate = settings.VatRateOn(end.AddDays(1));
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end);
-        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate, vat, total, currency = plan.Currency };
+        var prepaid = sub.Interval != BillingInterval.Monthly && sub.TermStart <= start && end <= sub.TermEnd;
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee: !prepaid);
+        // The next up-front invoice for quarterly and annual billing: at the end of the current term, or when the trial ends.
+        object? nextTerm = null;
+        var interval = sub.NextInterval ?? sub.Interval;
+        if (interval != BillingInterval.Monthly && plan.Offers(interval))
+        {
+            var termStart = sub.TermEnd?.AddDays(1) ?? sub.CurrentPeriodStart ?? sub.TrialEndsOn?.AddDays(1) ?? BusinessClock.Today();
+            var termEnd = termStart.AddMonths(interval.Months()).AddDays(-1);
+            var t = InvoiceCalculator.Term(plan, interval, settings.VatRateOn(termStart), termStart, termEnd);
+            nextTerm = new { interval = interval.ToString(), termStart, termEnd, t.Lines, t.Subtotal, t.Vat, t.Total };
+        }
+        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate, vat, total, currency = plan.Currency, prepaid, nextTerm };
     }
 
 }

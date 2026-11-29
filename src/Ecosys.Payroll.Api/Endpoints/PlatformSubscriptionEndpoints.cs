@@ -28,9 +28,9 @@ public static partial class PlatformEndpoints
             return Results.Ok(rows.Select(r => new
             {
                 tenantId = r.x.TenantId, r.Name, r.Slug, plan = plans[r.x.PlanId].Name, status = r.x.Status.ToString(), r.x.TrialEndsOn, r.x.CurrentPeriodStart, r.x.CurrentPeriodEnd,
-                r.x.CancelAtPeriodEnd, r.x.SuspensionReason, r.x.CreatedAt, graceDays = r.x.GraceDaysOverride ?? options.GraceDays, customGrace = r.x.GraceDaysOverride is not null,
+                r.x.CancelAtPeriodEnd, r.x.SuspensionReason, r.x.CreatedAt, interval = r.x.Interval.ToString(), nextInterval = r.x.NextInterval?.ToString(), r.x.TermEnd, graceDays = r.x.GraceDaysOverride ?? options.GraceDays, customGrace = r.x.GraceDaysOverride is not null,
                 // The next date that matters commercially: trial end, or the end of the billed period.
-                nextDate = r.x.Status == SubscriptionStatus.Trialing ? r.x.TrialEndsOn : r.x.IsReadOnly ? null : r.x.CurrentPeriodEnd,
+                nextDate = r.x.Status == SubscriptionStatus.Trialing ? r.x.TrialEndsOn : r.x.IsReadOnly ? null : r.x.PaidThrough,
             }).OrderBy(r => r.nextDate ?? DateOnly.MaxValue).ThenBy(r => r.Name));
         }).Need(PlatformPermissions.BillingRead);
 

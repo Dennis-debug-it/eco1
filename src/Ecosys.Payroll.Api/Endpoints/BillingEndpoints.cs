@@ -10,7 +10,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Ecosys.Payroll.Api.Endpoints;
 
-public sealed record ActivateRequest(string BillingName, string BillingEmail, string? BillingTaxPin, string? BillingAddress, string? PlanCode);
+public sealed record ActivateRequest(string BillingName, string BillingEmail, string? BillingTaxPin, string? BillingAddress, string? PlanCode, BillingInterval? Interval = null);
+public sealed record ChangeIntervalRequest(BillingInterval Interval);
 public sealed record PlanChangeRequest(string PlanCode);
 public sealed record CancelRequest(string? Reason);
 
@@ -19,7 +20,7 @@ public static class BillingEndpoints
 {
     public static object PlanView(Plan p) => new
     {
-        p.Id, p.Code, p.Name, p.Description, p.Currency, p.MonthlyBaseFee, p.IncludedEmployees, p.PricePerAdditionalEmployee, p.MaxEmployees, p.MaxLegalEntities, p.MaxUsers, p.Features, p.IsPublic, p.IsActive, p.SortOrder,
+        p.Id, p.Code, p.Name, p.Description, p.Currency, p.MonthlyBaseFee, p.IncludedEmployees, p.PricePerAdditionalEmployee, p.MaxEmployees, p.MaxLegalEntities, p.MaxUsers, p.QuarterlyDiscountPercent, p.AnnualDiscountPercent, p.Features, p.IsPublic, p.IsActive, p.SortOrder,
     };
 
     public static void MapBilling(this RouteGroupBuilder api)
@@ -59,6 +60,7 @@ public static class BillingEndpoints
                 {
                     sub.Id, sub.Status, sub.TrialEndsOn, sub.ActivatedAt, sub.CurrentPeriodStart, sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.CancelledAt, sub.SuspendedAt, sub.SuspensionReason,
                     sub.BillingName, sub.BillingEmail, sub.BillingTaxPin, sub.BillingAddress, readOnly = sub.IsReadOnly,
+                    sub.Interval, sub.NextInterval, sub.TermStart, sub.TermEnd, sub.PaidThrough,
                 },
                 plan = PlanView(plan),
                 estimate = await subs.EstimateAsync(sub, ct),
@@ -72,9 +74,15 @@ public static class BillingEndpoints
 
         g.MapPost("/activate", async (ActivateRequest req, ITenantContext ctx, SubscriptionService subs, EntitlementCache cache, CancellationToken ct) =>
         {
-            var sub = await subs.ActivateAsync(req.BillingName, req.BillingEmail, req.BillingTaxPin, req.BillingAddress, req.PlanCode, BusinessClock.Today(), ct);
+            var sub = await subs.ActivateAsync(req.BillingName, req.BillingEmail, req.BillingTaxPin, req.BillingAddress, req.PlanCode, BusinessClock.Today(), ct, req.Interval);
             cache.Invalidate(sub.TenantId);
             return Results.Ok(new { sub.Status, sub.ActivatedAt, sub.CurrentPeriodStart, sub.CurrentPeriodEnd });
+        });
+
+        g.MapPost("/interval", async (ChangeIntervalRequest req, SubscriptionService subs, CancellationToken ct) =>
+        {
+            var (sub, from) = await subs.ChangeIntervalAsync(req.Interval, ct);
+            return Results.Ok(new { sub.Interval, sub.NextInterval, effectiveFrom = from });
         });
 
         g.MapPost("/plan", async (PlanChangeRequest req, SubscriptionService subs, EntitlementCache cache, CancellationToken ct) =>

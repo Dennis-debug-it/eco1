@@ -178,10 +178,11 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm payroll
 | Sign-up | Organisation, first administrator and a trial (`SAAS_TRIAL_DAYS`) on the chosen plan. One account per employer KRA PIN. |
 | During the trial | The customer adds billing details under Administration → Billing. A reminder goes out 3 days before the end. |
 | Trial ends | With billing details: the subscription starts. Without them: the account becomes read-only until they are added. |
-| Each month | When a period ends, an invoice is issued: base fee, plus each employee above the plan's allowance, plus VAT. Employees on the books (active, on leave or suspended) are counted on the day of issue. |
+| Each month | When a period ends, an invoice is issued: base fee, plus each employee above the plan's allowance, plus VAT. Employees on the books (active, on leave or suspended) are counted on the day of issue. VAT is the rate in force on the issue date (Reference data → VAT on invoices). |
+| Quarterly or annual | Offered when the plan sets a quarterly or annual discount (0% offers it without one). The base fee for the whole term, less the discount, is invoiced in advance when the term starts. Employees above the allowance are still invoiced monthly in arrears; a month with none above it gets no invoice. A change of interval applies at the next renewal, and customers can't change plan mid-term (operators can, without proration). |
 | Unpaid | After the due date (`SAAS_INVOICE_DUE_DAYS`) the account is past due but fully usable. After `SAAS_GRACE_DAYS` more it becomes read-only. |
 | Paid | Record the payment in the console (Invoices → Record payment). The account reopens as soon as nothing is overdue. |
-| Cancelled | Takes effect at the end of the paid period, with a final invoice. The account is then read-only. |
+| Cancelled | Takes effect at the end of the paid period (for quarterly and annual billing, the end of the prepaid term), with a final invoice. The account is then read-only. Nothing is refunded. |
 
 **Read-only** means people can still sign in, view everything, download payslips and reports, and export personal data, but cannot change anything except billing. Nothing is deleted. Employee data stays under the customer's control and the retention rules in section 8.
 

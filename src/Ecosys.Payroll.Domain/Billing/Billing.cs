@@ -70,12 +70,35 @@ public class Plan : Entity
     /// </summary>
     public int? MaxUsers { get; set; }
     public List<string> Features { get; set; } = [];
+    /// <summary>Percentage off the base fee for a quarter paid up front (0 offers quarterly with no discount). Null: not offered.</summary>
+    public decimal? QuarterlyDiscountPercent { get; set; }
+    /// <summary>Percentage off the base fee for a year paid up front. Null: not offered.</summary>
+    public decimal? AnnualDiscountPercent { get; set; }
     /// <summary>Shown on the sign-up page and offered to customers. Private plans are assigned by the operator.</summary>
     public bool IsPublic { get; set; } = true;
     public bool IsActive { get; set; } = true;
     public int SortOrder { get; set; }
 
     public bool Has(string feature) => Features.Contains(feature);
+}
+
+/// <summary>
+/// How often the base fee is billed. Monthly: base fee and extra employees together, in arrears. Quarterly and annual:
+/// the base fee for the whole term up front (less the plan's discount), extra employees still monthly in arrears.
+/// </summary>
+public enum BillingInterval { Monthly, Quarterly, Annual }
+
+public static class BillingIntervals
+{
+    public static int Months(this BillingInterval i) => i switch { BillingInterval.Quarterly => 3, BillingInterval.Annual => 12, _ => 1 };
+
+    /// <summary>The plan's discount for paying the term up front, or null when the plan doesn't offer that interval.</summary>
+    public static decimal? DiscountPercent(this Plan p, BillingInterval i) => i switch
+    {
+        BillingInterval.Quarterly => p.QuarterlyDiscountPercent, BillingInterval.Annual => p.AnnualDiscountPercent, _ => 0m,
+    };
+
+    public static bool Offers(this Plan p, BillingInterval i) => p.DiscountPercent(i) is not null;
 }
 
 public enum SubscriptionStatus
@@ -122,6 +145,17 @@ public class Subscription : TenantEntity
     public int? MaxLegalEntitiesOverride { get; set; }
     public int? MaxUsersOverride { get; set; }
     public string? LimitsOverrideReason { get; set; }
+    /// <summary>How the base fee is billed now. Monthly for every subscription created before intervals existed.</summary>
+    public BillingInterval Interval { get; set; }
+    /// <summary>An interval change waiting for the next renewal: the end of the prepaid term, or the next month for monthly billing.</summary>
+    public BillingInterval? NextInterval { get; set; }
+    /// <summary>The prepaid term the base fee was invoiced for up front (quarterly and annual only).</summary>
+    public DateOnly? TermStart { get; set; }
+    public DateOnly? TermEnd { get; set; }
+
+    /// <summary>When the service paid for runs out: the prepaid term's end, else the current monthly period's.</summary>
+    public DateOnly? PaidThrough => Interval != BillingInterval.Monthly && TermEnd is not null ? TermEnd : CurrentPeriodEnd;
+
     /// <summary>Days after an invoice falls due before the account turns read-only, in place of the platform default. Set by the operator.</summary>
     public int? GraceDaysOverride { get; set; }
 
@@ -151,6 +185,9 @@ public class VatRateVersion : Entity
 
 public enum InvoiceStatus { Open, Paid, Void }
 
+/// <summary>Period: one month in arrears (base fee and/or extra employees). Term: a quarter's or year's base fee in advance.</summary>
+public enum InvoiceKind { Period, Term }
+
 public sealed class InvoiceLine
 {
     public required string Description { get; set; }
@@ -164,6 +201,7 @@ public class SubscriptionInvoice : TenantEntity
 {
     public required string Number { get; set; }
     public Guid SubscriptionId { get; set; }
+    public InvoiceKind Kind { get; set; }
     public required string PlanCode { get; set; }
     public required string PlanName { get; set; }
     public DateOnly PeriodStart { get; set; }

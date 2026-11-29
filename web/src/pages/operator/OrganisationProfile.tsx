@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
-import { priceLine, type PlanView } from '../../lib/billing'
+import { intervalsOf, priceLine, type Interval, type PlanView } from '../../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog } from '../../components/ui'
 import { usePlans, useRefreshTenants, type TenantDetail } from './shared'
 
@@ -15,6 +15,7 @@ export default function OrganisationProfilePage() {
   const plans = usePlans(billing)
   const refresh = useRefreshTenants()
   const [plan, setPlan] = useState('')
+  const [billed, setBilled] = useState<Interval>('Monthly')
   const [until, setUntil] = useState(isoDate(14))
   const [dialog, setDialog] = useState<'suspend' | 'block' | 'archive' | 'edit' | 'admin' | 'cancel' | 'grace' | null>(null)
   const act = useMutation({ mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(`/api/platform/tenants/${id}/${path}`, body ?? {}), onSuccess: () => refresh(id) })
@@ -45,7 +46,8 @@ export default function OrganisationProfilePage() {
               : <span className="small">Live since {fmt.date(d.migration.goLiveSignedAt!)} ({d.migration.goLiveSignedBy}), paying from {fmt.date(d.migration.goLiveFrom!)}</span>}</dd></>}
             <dt>Plan</dt><dd>{d.plan ? (priced ? `${d.plan.name} (${priceLine(priced)})` : d.plan.name) : 'Operator-managed: not billed here'}</dd>
             {s?.trialEndsOn && <><dt>Trial ends</dt><dd>{fmt.date(s.trialEndsOn)}{s.activatedAt ? ' · billing details given' : ''}</dd></>}
-            {s?.currentPeriodEnd && <><dt>Period</dt><dd>{fmt.date(s.currentPeriodStart)} – {fmt.date(s.currentPeriodEnd)}{s.cancelAtPeriodEnd && ' · cancels at end'}</dd></>}
+            {s?.currentPeriodEnd && <><dt>Period</dt><dd>{fmt.date(s.currentPeriodStart)} – {fmt.date(s.currentPeriodEnd)}{s.cancelAtPeriodEnd && ' · cancels at end of paid term'}</dd></>}
+            {s && <><dt>Billed</dt><dd>{s.interval ?? 'Monthly'}{s.interval !== 'Monthly' && s.termEnd && ` · base fee paid to ${fmt.date(s.termEnd)}`}{s.nextInterval && ` · then ${s.nextInterval.toLowerCase()}`}</dd></>}
             {s?.billingEmail && <><dt>Billing contact</dt><dd>{s.billingName} · {s.billingEmail}{s.billingTaxPin && <> · <span className="mono">{s.billingTaxPin}</span></>}</dd></>}
           </dl>
         </div>
@@ -76,7 +78,11 @@ export default function OrganisationProfilePage() {
         <div className="toolbar" style={{ flexWrap: 'wrap' }}>
           {billing && <>
             <select value={plan} onChange={e => setPlan(e.target.value)} aria-label="Plan"><option value="">Choose plan…</option>{plans.data?.filter(p => p.plan.isActive).map(p => <option key={p.plan.code} value={p.plan.code}>{p.plan.name}{p.plan.isPublic ? '' : ' (private)'}</option>)}</select>
-            <button className="btn" disabled={!plan || act.isPending} onClick={() => act.mutate({ path: s ? 'plan' : 'subscription', body: { planCode: plan } })}>{s ? 'Change plan' : 'Start subscription'}</button>
+            {!s && (() => { const p = plans.data?.find(x => x.plan.code === plan)?.plan; return p && intervalsOf(p).length > 1 && <select value={billed} onChange={e => setBilled(e.target.value as Interval)} aria-label="Billed">{intervalsOf(p).map(i => <option key={i} value={i}>{i}</option>)}</select> })()}
+            <button className="btn" disabled={!plan || act.isPending} onClick={() => act.mutate({ path: s ? 'plan' : 'subscription', body: { planCode: plan, interval: s ? undefined : billed } })}>{s ? 'Change plan' : 'Start subscription'}</button>
+            {s && priced && intervalsOf(priced).length > 1 && <select value={s.nextInterval ?? s.interval ?? 'Monthly'} disabled={act.isPending} onChange={e => act.mutate({ path: 'interval', body: { interval: e.target.value } })} aria-label="Billing interval" title="Applies from the next renewal">
+              {intervalsOf(priced).map(i => <option key={i} value={i}>Bill {i.toLowerCase()}</option>)}
+            </select>}
             {s && s.inTrialStage && ['Trialing', 'Suspended', 'Cancelled'].includes(s.status) && <>
               <input type="date" value={until} onChange={e => setUntil(e.target.value)} aria-label="Extend trial until" />
               <button className="btn" disabled={act.isPending} onClick={() => act.mutate({ path: 'extend-trial', body: { until } })}>Extend trial</button>

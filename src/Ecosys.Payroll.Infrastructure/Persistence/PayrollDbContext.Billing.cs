@@ -24,6 +24,8 @@ public partial class PayrollDbContext
         {
             e.HasIndex(x => x.Code).IsUnique();
             e.Property(x => x.Features).HasColumnType("jsonb");
+            e.Property(x => x.QuarterlyDiscountPercent).HasPrecision(5, 2);
+            e.Property(x => x.AnnualDiscountPercent).HasPrecision(5, 2);
             e.HasQueryFilter(x => !x.IsDeleted);
         });
         TenantEntity<Subscription>(b, e =>
@@ -32,11 +34,13 @@ public partial class PayrollDbContext
             e.HasIndex(x => x.Status);
             e.HasOne<Plan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.IsReadOnly);
+            e.Ignore(x => x.PaidThrough);
         });
         TenantEntity<SubscriptionInvoice>(b, e =>
         {
             e.HasIndex(x => x.Number).IsUnique();
-            e.HasIndex(x => new { x.SubscriptionId, x.PeriodStart }).IsUnique();
+            // One invoice per kind per period: a term's up-front invoice and its first month's arrears invoice share a start date.
+            e.HasIndex(x => new { x.SubscriptionId, x.PeriodStart, x.Kind }).IsUnique();
             e.HasIndex(x => new { x.Status, x.DueOn });
             e.Property(x => x.Lines).HasColumnType("jsonb").HasConversion(JsonConverter(() => new List<InvoiceLine>()), JsonComparer<List<InvoiceLine>>());
             e.HasOne<Subscription>().WithMany().HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.Restrict);

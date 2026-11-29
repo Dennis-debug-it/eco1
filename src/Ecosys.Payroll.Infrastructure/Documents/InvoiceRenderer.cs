@@ -53,7 +53,9 @@ public static class InvoiceRenderer
         if (inv.AmountPaid > 0) { Total("Paid", inv.AmountPaid); Total("Balance due", inv.Balance, bold: true); }
 
         y += 20;
-        pdf.Text(left, y, $"Billing period {inv.PeriodStart:d MMM yyyy} – {inv.PeriodEnd:d MMM yyyy}. {inv.BillableEmployees} employees on the books when issued.", 8);
+        pdf.Text(left, y, inv.Kind == InvoiceKind.Term
+            ? $"Paid in advance for {inv.PeriodStart:d MMM yyyy} – {inv.PeriodEnd:d MMM yyyy}. Employees above the {inv.BillableEmployees} included are invoiced monthly in arrears."
+            : $"Billing period {inv.PeriodStart:d MMM yyyy} – {inv.PeriodEnd:d MMM yyyy}. {inv.BillableEmployees} employees on the books when issued.", 8);
         y += 18;
         pdf.Text(left, y, "How to pay", 9, bold: true);
         y += 13;

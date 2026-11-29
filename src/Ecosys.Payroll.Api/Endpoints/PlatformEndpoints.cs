@@ -15,12 +15,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Ecosys.Payroll.Api.Endpoints;
 
 public sealed record PlatformProvisionRequest(string OrganisationName, string Slug, string? LegalEntityName, string KraPin, string AdminEmail, string AdminName, string? PlanCode, bool Trial = true);
-public sealed record PlanCodeBody(string PlanCode);
+public sealed record PlanCodeBody(string PlanCode, BillingInterval? Interval = null);
+public sealed record IntervalBody(BillingInterval Interval);
 public sealed record ExtendTrialBody(DateOnly Until);
 public sealed record ReasonBody(string Reason);
 public sealed record RecordPaymentBody(decimal Amount, BillingPaymentMethod Method, string Reference, DateTimeOffset? ReceivedAt, string? Notes);
 public sealed record PlanBody(string Code, string Name, string? Description, decimal MonthlyBaseFee, int IncludedEmployees, decimal PricePerAdditionalEmployee,
-    int? MaxEmployees, int? MaxLegalEntities, List<string>? Features, bool IsPublic, bool IsActive, int SortOrder, string? Currency, int? MaxUsers = null);
+    int? MaxEmployees, int? MaxLegalEntities, List<string>? Features, bool IsPublic, bool IsActive, int SortOrder, string? Currency, int? MaxUsers = null,
+    decimal? QuarterlyDiscountPercent = null, decimal? AnnualDiscountPercent = null);
 
 /// <summary>
 /// The operator console: customers, subscriptions, invoices, payments and the price list. Operators only (see
@@ -58,7 +60,7 @@ public static partial class PlatformEndpoints
             var plans = await db.Plans.IgnoreQueryFilters().ToDictionaryAsync(p => p.Id, ct);
             var headcounts = await Headcounts(db, ct);
             var paying = subs.Where(s => s.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue).ToList();
-            var mrr = paying.Sum(s => InvoiceCalculator.Calculate(plans[s.PlanId], headcounts.GetValueOrDefault(s.TenantId), 0m, today, today).Subtotal);
+            var mrr = paying.Sum(s => InvoiceCalculator.MonthlyRecurring(plans[s.PlanId], headcounts.GetValueOrDefault(s.TenantId), s.Interval));
             var open = await db.SubscriptionInvoices.Where(i => i.Status == InvoiceStatus.Open).Select(i => new { i.Total, i.AmountPaid, i.DueOn }).ToListAsync(ct);
             var attention = new Attention(
                 TrialsEndingThisWeek: subs.Count(s => s.Status == SubscriptionStatus.Trialing && s.TrialEndsOn <= today.AddDays(7)),
@@ -170,7 +172,12 @@ public static partial class PlatformEndpoints
         }).Need(PlatformPermissions.TenantsManage);
 
         g.MapPost("/tenants/{id:guid}/subscription", async (Guid id, PlanCodeBody b, BillingService billing, EntitlementCache cache, CancellationToken ct) =>
-            Done(cache, id, await billing.StartSubscriptionAsync(id, b.PlanCode, BusinessClock.Today(), ct))).Need(PlatformPermissions.BillingManage);
+            Done(cache, id, await billing.StartSubscriptionAsync(id, b.PlanCode, BusinessClock.Today(), ct, b.Interval ?? BillingInterval.Monthly))).Need(PlatformPermissions.BillingManage);
+        g.MapPost("/tenants/{id:guid}/interval", async (Guid id, IntervalBody b, BillingService billing, CancellationToken ct) =>
+        {
+            var (sub, from) = await billing.SetIntervalAsync(id, b.Interval, ct);
+            return Results.Ok(new { sub.Interval, sub.NextInterval, effectiveFrom = from });
+        }).Need(PlatformPermissions.BillingManage);
         g.MapPost("/tenants/{id:guid}/plan", async (Guid id, PlanCodeBody b, BillingService billing, EntitlementCache cache, CancellationToken ct) =>
             Done(cache, id, await billing.AssignPlanAsync(id, b.PlanCode, ct))).Need(PlatformPermissions.BillingManage);
         g.MapPost("/tenants/{id:guid}/extend-trial", async (Guid id, ExtendTrialBody b, BillingService billing, EntitlementCache cache, CancellationToken ct) =>
@@ -349,11 +356,13 @@ public static partial class PlatformEndpoints
         if (string.IsNullOrWhiteSpace(b.Name)) throw new DomainException("Enter a plan name.", "VALIDATION");
         if (b.MonthlyBaseFee < 0 || b.PricePerAdditionalEmployee < 0 || b.IncludedEmployees < 0) throw new DomainException("Prices and included employees cannot be negative.", "VALIDATION");
         if (b.MaxEmployees is < 1 || b.MaxLegalEntities is < 1 || b.MaxUsers is < 1) throw new DomainException("Limits must be at least 1, or empty for no limit.", "VALIDATION");
+        if (b.QuarterlyDiscountPercent is < 0 or > 50 || b.AnnualDiscountPercent is < 0 or > 50) throw new DomainException("Discounts are 0 to 50%, or empty when the plan isn't offered that way.", "VALIDATION");
         if (b.MaxEmployees is { } max && max < b.IncludedEmployees) throw new DomainException("The employee limit cannot be lower than the included employees.", "VALIDATION");
         var unknown = (b.Features ?? []).Except(PlanFeatures.All).ToList();
         if (unknown.Count > 0) throw new DomainException($"Unknown features: {string.Join(", ", unknown)}.", "VALIDATION");
         p.Name = b.Name.Trim(); p.Description = b.Description?.Trim(); p.MonthlyBaseFee = b.MonthlyBaseFee; p.IncludedEmployees = b.IncludedEmployees;
         p.PricePerAdditionalEmployee = b.PricePerAdditionalEmployee; p.MaxEmployees = b.MaxEmployees; p.MaxLegalEntities = b.MaxLegalEntities; p.MaxUsers = b.MaxUsers;
+        p.QuarterlyDiscountPercent = b.QuarterlyDiscountPercent; p.AnnualDiscountPercent = b.AnnualDiscountPercent;
         p.Features = (b.Features ?? []).Distinct().ToList(); p.IsPublic = b.IsPublic; p.IsActive = b.IsActive; p.SortOrder = b.SortOrder;
         if (!string.IsNullOrWhiteSpace(b.Currency)) p.Currency = b.Currency.Trim().ToUpperInvariant();
     }
