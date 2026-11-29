@@ -155,6 +155,17 @@ public static class ReportEndpoints
             return Results.Ok(new { current = run.Reference, previous = previous?.Reference, rows, leavers, totals = new { currentNet = run.TotalNet, previousNet = previous?.TotalNet, currentGross = run.TotalGross, previousGross = previous?.TotalGross } });
         });
 
+        // Tamper evidence: re-computes this organisation's sealed audit days. Auditors keep the checkpoint list off-box.
+        r.MapGet("/audit/integrity", async (ITenantContext ctx, AuditIntegrity integrity, CancellationToken ct) =>
+        {
+            ctx.Require(Permissions.AuditRead);
+            var report = await integrity.VerifyAsync(ctx.RequireTenant(), ct);
+            return Results.Ok(new
+            {
+                report.Intact, report.SealedThrough, report.DaysSealed, report.Problems,
+                checkpoints = report.Checkpoints.Select(c => new { c.Day, c.RowCount, c.Hash }),
+            });
+        });
         r.MapGet("/audit", async (string? entityType, Guid? entityId, string? action, string? format, int? offset, int? limit, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
         {
             ctx.Require(Permissions.AuditRead);

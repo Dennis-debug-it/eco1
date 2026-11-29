@@ -105,6 +105,8 @@ public static class DependencyInjection
             services.AddScoped<INotificationSender, LogNotificationSender>();
         services.AddSingleton<NotificationDispatcher>();
         if (config.GetValue("Notifications:Enabled", true)) services.AddHostedService(sp => sp.GetRequiredService<NotificationDispatcher>());
+        services.AddScoped<AuditIntegrity>();
+        if (config.GetValue("Audit:SealJobEnabled", true)) services.AddHostedService<AuditSealJob>();
         return services;
     }
 }

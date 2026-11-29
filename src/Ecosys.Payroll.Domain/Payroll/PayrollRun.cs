@@ -290,3 +290,17 @@ public class PayrollAuditLog : TenantEntity
     public string? IpAddress { get; set; }
     public DateTimeOffset OccurredAt { get; set; } = DateTimeOffset.UtcNow;
 }
+
+/// <summary>
+/// A sealed day of one organisation's audit log: the count and SHA-256 of that day's rows, chained to the previous day's
+/// checkpoint. Rows can't be changed through the application or the database role (a trigger refuses it); the chain shows
+/// whether anyone with more power did. Append-only, like the log.
+/// </summary>
+public class AuditCheckpoint : TenantEntity
+{
+    /// <summary>The business day (Nairobi time) the checkpoint covers.</summary>
+    public DateOnly Day { get; set; }
+    public int RowCount { get; set; }
+    public required string Hash { get; set; }
+    public string? PreviousHash { get; set; }
+}

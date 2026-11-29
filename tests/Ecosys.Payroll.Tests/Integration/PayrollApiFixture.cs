@@ -59,6 +59,7 @@ public class PayrollApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
             ["Careers:ApplicationsPerHour"] = CareersApplicationsPerHour.ToString(),
             ["Notifications:Enabled"] = "false", // tests drive the dispatcher explicitly
             ["Integrations:WebhooksEnabled"] = "false", // and the webhook dispatcher
+            ["Audit:SealJobEnabled"] = "false", // and audit sealing
             ["Payroll:PortalUrl"] = "https://payroll.test",
             ["Logging:LogLevel:Default"] = "Warning",
         }.Concat(ExtraSettings))

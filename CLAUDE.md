@@ -48,7 +48,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
 - **Concurrency.** `PayrollRun`, `PaymentBatch`, `PayrollPayment` and `User` carry xmin as a concurrency token. A method that decides something about a run calls `db.Claim(run)` after loading it, so a concurrent decision fails with `DbUpdateConcurrencyException` (409 `CONCURRENT_UPDATE`) instead of both being saved.
 - **Sensitive fields** use `FieldEncryptor` converters. Mask them (`FieldEncryptor.Mask`) in logs, audit details and read-only views.
-- **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work.
+- **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work. The audit log is append-only in the database (a trigger refuses UPDATE, DELETE and TRUNCATE): never change or remove audit rows. `AuditIntegrity` seals each finished day with a chained hash; `/reports/audit/integrity` re-checks it.
 - **New settings fields** on JSON-mapped types (`PayrollSettings`) load as `default` for existing rows. Add a backfill migration and defensive defaults.
 - **Notifications** go through `NotificationService` (outbox). Never put salary figures in a message.
 - **HR modules pay through `ScheduledPayItem`**, not by editing runs. Use `SystemComponents.EnsureAsync` for the component codes. The run claims items at calculate, marks them processed at finalise and releases them on reversal.

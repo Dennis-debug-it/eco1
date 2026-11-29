@@ -62,6 +62,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
     public DbSet<Payslip> Payslips => Set<Payslip>();
     public DbSet<PayrollAdjustment> PayrollAdjustments => Set<PayrollAdjustment>();
     public DbSet<PayrollAuditLog> PayrollAuditLogs => Set<PayrollAuditLog>();
+    public DbSet<AuditCheckpoint> AuditCheckpoints => Set<AuditCheckpoint>();
     public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
     public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();
 
@@ -309,6 +310,8 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
             e.HasIndex(x => x.EmailVerificationTokenHash);
             e.HasIndex(x => x.PasswordResetTokenHash);
         });
+
+        TenantEntity<AuditCheckpoint>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());
 
         // ---- Optimistic concurrency ------------------------------------------------------
         // PostgreSQL's xmin changes on every update, so an UPDATE carrying a stale value matches no row and SaveChanges throws
