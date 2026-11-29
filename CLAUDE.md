@@ -50,7 +50,9 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
 - **HR access** goes through `HrAccess`, which checks self, then line manager, then permission. HR roles do not hold `salary.read`, so hide pay figures from them (see `SeparationEndpoints`, where `duesHidden` is set).
 - **SaaS.** Off unless `Saas:Enabled`. A tenant without a `Subscription` is managed: never limit or bill it.
   - Check plan limits on the server with `SubscriptionService.EnsureCanAdd*Async` wherever records that count are created or re-activated.
-  - Gate a new HR-suite module by adding its path to `SubscriptionGateMiddleware.HrSuitePaths`.
+  - Gate a module that isn't in every plan with a feature in `PlanFeatures` (with a label) and its paths in `SubscriptionGateMiddleware.FeaturePaths`. Hide its menu with `inPlan(Feature.X)` in the web app.
+  - Read features and limits from `Entitlements`, never from the plan: they include the operator's per-organisation overrides (`TenantFeatureOverride`, `Subscription.Max*Override`).
+  - Staff accounts (users with any role besides Employee) count against `MaxUsers`; call `EnsureCanAddUsersAsync` wherever an account becomes one. Self-service accounts never count.
   - Read-only accounts must keep reads and exports working. Only `/auth` and `/billing` accept writes.
   - Cross-tenant billing work belongs in `BillingService` (tenant filter off). Write its audit rows to the customer's tenant.
   - Call `EntitlementCache.Invalidate` after changing a subscription in a request.

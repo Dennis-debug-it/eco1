@@ -135,7 +135,7 @@ public static class OrganisationEndpoints
 
             var ent = await subs.GetEntitlementsAsync(ctx.RequireTenant(), ct);
             object? positionNodes = null;
-            if (ent.Has(Domain.Billing.PlanFeatures.HrSuite) && positions.Count > 0)
+            if (ent.Has(Domain.Billing.PlanFeatures.PeopleRecords) && positions.Count > 0)
             {
                 var holders = emps.Where(e => e.PositionId != null).GroupBy(e => e.PositionId!.Value).ToDictionary(g => g.Key, g => g.ToList());
                 positionNodes = positions.Select(p =>

@@ -3,18 +3,24 @@ import { api } from './api'
 
 export type PlanView = {
   id: string; code: string; name: string; description?: string; currency: string; monthlyBaseFee: number; includedEmployees: number; pricePerAdditionalEmployee: number
-  maxEmployees?: number | null; maxLegalEntities?: number | null; features: string[]; isPublic: boolean; isActive: boolean; sortOrder: number
+  maxEmployees?: number | null; maxLegalEntities?: number | null; maxUsers?: number | null; features: string[]; isPublic: boolean; isActive: boolean; sortOrder: number
 }
 
 export type BillingStatus = {
   saas: boolean; managed: boolean; status?: 'Trialing' | 'Active' | 'PastDue' | 'Suspended' | 'Cancelled'; planCode?: string; planName?: string; features: string[]
   readOnly: boolean; trialEndsOn?: string; trialDaysLeft?: number; activated: boolean; cancelAtPeriodEnd: boolean; suspensionReason?: string
-  usage?: { employees: number; maxEmployees?: number | null; legalEntities: number; maxLegalEntities?: number | null }
+  usage?: { employees: number; maxEmployees?: number | null; legalEntities: number; maxLegalEntities?: number | null; users?: number; maxUsers?: number | null }
 }
 
-export const Feature = { HrSuite: 'hr_suite', Api: 'api' } as const
+/** Plan features (PlanFeatures on the server). Everything else is in every plan. */
+export const Feature = {
+  Recruitment: 'recruitment', Performance: 'performance', Learning: 'learning', Cases: 'cases', PeopleRecords: 'people_records', Api: 'api',
+} as const
 
-export const featureLabel: Record<string, string> = { hr_suite: 'HR suite', api: 'API & webhooks' }
+export const featureLabel: Record<string, string> = {
+  recruitment: 'Recruitment', performance: 'Performance', learning: 'Learning & development', cases: 'Employee relations cases',
+  people_records: 'Positions, benefits & assets', api: 'API & webhooks',
+}
 
 /** Subscription status for the signed-in organisation. Operator-managed organisations and licensed installs report managed: true. */
 export function useBillingStatus(enabled = true) {
@@ -38,5 +44,6 @@ export function priceLine(p: PlanView) {
 export function limitsLine(p: PlanView) {
   const emp = p.maxEmployees ? `Up to ${p.maxEmployees} employees` : 'Unlimited employees'
   const le = p.maxLegalEntities ? `${p.maxLegalEntities} ${p.maxLegalEntities === 1 ? 'company' : 'companies'}` : 'unlimited companies'
-  return `${emp}, ${le}`
+  const users = p.maxUsers ? `, ${p.maxUsers} staff accounts` : ''
+  return `${emp}, ${le}${users}`
 }

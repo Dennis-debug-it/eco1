@@ -88,6 +88,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("max_legal_entities");
 
+                    b.Property<int?>("MaxUsers")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_users");
+
                     b.Property<decimal>("MonthlyBaseFee")
                         .HasColumnType("numeric(18,4)")
                         .HasColumnName("monthly_base_fee");
@@ -184,6 +188,22 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
+
+                    b.Property<string>("LimitsOverrideReason")
+                        .HasColumnType("text")
+                        .HasColumnName("limits_override_reason");
+
+                    b.Property<int?>("MaxEmployeesOverride")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_employees_override");
+
+                    b.Property<int?>("MaxLegalEntitiesOverride")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_legal_entities_override");
+
+                    b.Property<int?>("MaxUsersOverride")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_users_override");
 
                     b.Property<Guid>("PlanId")
                         .HasColumnType("uuid")
@@ -459,6 +479,75 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_subscription_payments_tenant_id");
 
                     b.ToTable("subscription_payments", (string)null);
+                });
+
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.TenantFeatureOverride", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enabled");
+
+                    b.Property<DateOnly?>("ExpiresOn")
+                        .HasColumnType("date")
+                        .HasColumnName("expires_on");
+
+                    b.Property<string>("Feature")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("feature");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("SetByName")
+                        .HasColumnType("text")
+                        .HasColumnName("set_by_name");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_tenant_feature_overrides");
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_tenant_feature_overrides_tenant_id");
+
+                    b.HasIndex("TenantId", "Feature")
+                        .IsUnique()
+                        .HasDatabaseName("ix_tenant_feature_overrides_tenant_id_feature");
+
+                    b.ToTable("tenant_feature_overrides", (string)null);
                 });
 
             modelBuilder.Entity("Ecosys.Payroll.Domain.Compensation.EmployeeSalaryAssignment", b =>

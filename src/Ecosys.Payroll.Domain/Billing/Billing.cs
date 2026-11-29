@@ -2,15 +2,47 @@ using Ecosys.Payroll.Domain.Common;
 
 namespace Ecosys.Payroll.Domain.Billing;
 
-/// <summary>Features a plan can switch on. Core payroll, leave, self-service, exits and expenses are in every plan.</summary>
+/// <summary>
+/// Features a plan can switch on, and the operator can grant or withdraw for one organisation. Core payroll, statutory
+/// returns, employees, leave, self-service, exits and expenses are in every plan.
+/// </summary>
 public static class PlanFeatures
 {
-    /// <summary>Talent modules: recruitment, performance, learning, cases, positions, benefits and assets.</summary>
-    public const string HrSuite = "hr_suite";
+    public const string Recruitment = "recruitment";
+    public const string Performance = "performance";
+    public const string Learning = "learning";
+    /// <summary>Employee relations cases (discipline, grievances).</summary>
+    public const string Cases = "cases";
+    /// <summary>Positions, benefits and company assets. Dependants and beneficiaries stay in every plan.</summary>
+    public const string PeopleRecords = "people_records";
     /// <summary>API keys, the public API (<c>/api/v1</c>) and webhooks.</summary>
     public const string Api = "api";
 
-    public static readonly string[] All = [HrSuite, Api];
+    /// <summary>The talent modules, which used to be a single "HR suite" switch (<c>hr_suite</c>, migrated to these).</summary>
+    public static readonly string[] HrModules = [Recruitment, Performance, Learning, Cases, PeopleRecords];
+
+    public static readonly string[] All = [.. HrModules, Api];
+
+    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
+    {
+        [Recruitment] = "Recruitment", [Performance] = "Performance", [Learning] = "Learning & development", [Cases] = "Employee relations cases",
+        [PeopleRecords] = "Positions, benefits & assets", [Api] = "API & webhooks",
+    };
+}
+
+/// <summary>
+/// The operator switching one feature on or off for one organisation, whatever its plan says: a pilot, a negotiated
+/// extra, or a module withdrawn. Lapses on <see cref="ExpiresOn"/>; the plan applies again from the next day.
+/// </summary>
+public class TenantFeatureOverride : TenantEntity
+{
+    public required string Feature { get; set; }
+    public bool Enabled { get; set; }
+    public required string Reason { get; set; }
+    public DateOnly? ExpiresOn { get; set; }
+    public string? SetByName { get; set; }
+
+    public bool AppliesOn(DateOnly day) => ExpiresOn is null || ExpiresOn >= day;
 }
 
 /// <summary>
@@ -32,6 +64,11 @@ public class Plan : Entity
     public int? MaxEmployees { get; set; }
     /// <summary>Hard cap on legal entities (companies); null means no cap.</summary>
     public int? MaxLegalEntities { get; set; }
+    /// <summary>
+    /// Hard cap on staff accounts: active users holding any role besides Employee. Employees' self-service accounts never
+    /// count, so self-service is never blocked. Null means no cap.
+    /// </summary>
+    public int? MaxUsers { get; set; }
     public List<string> Features { get; set; } = [];
     /// <summary>Shown on the sign-up page and offered to customers. Private plans are assigned by the operator.</summary>
     public bool IsPublic { get; set; } = true;
@@ -79,6 +116,12 @@ public class Subscription : TenantEntity
     /// <summary>Customer's KRA PIN, printed on tax invoices.</summary>
     public string? BillingTaxPin { get; set; }
     public string? BillingAddress { get; set; }
+
+    /// <summary>Limits agreed for this customer in place of the plan's (null keeps the plan's). Set by the operator.</summary>
+    public int? MaxEmployeesOverride { get; set; }
+    public int? MaxLegalEntitiesOverride { get; set; }
+    public int? MaxUsersOverride { get; set; }
+    public string? LimitsOverrideReason { get; set; }
 
     /// <summary>Suspended and cancelled tenants can read and export, but not change anything.</summary>
     public bool IsReadOnly => Status is SubscriptionStatus.Suspended or SubscriptionStatus.Cancelled;

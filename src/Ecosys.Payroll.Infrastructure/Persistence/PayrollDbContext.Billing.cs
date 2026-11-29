@@ -11,6 +11,7 @@ public partial class PayrollDbContext
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
     public DbSet<SubscriptionInvoice> SubscriptionInvoices => Set<SubscriptionInvoice>();
     public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
+    public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
@@ -39,6 +40,7 @@ public partial class PayrollDbContext
             e.HasOne<Subscription>().WithMany().HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.Restrict);
             e.Ignore(x => x.Balance);
         });
+        TenantEntity<TenantFeatureOverride>(b, e => e.HasIndex(x => new { x.TenantId, x.Feature }).IsUnique());
         TenantEntity<SubscriptionPayment>(b, e =>
         {
             e.HasIndex(x => x.InvoiceId);

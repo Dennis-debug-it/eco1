@@ -3,6 +3,7 @@ using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
+using Ecosys.Payroll.Infrastructure.Services.Saas;
 using Ecosys.Payroll.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -189,7 +190,7 @@ public static class AuthEndpoints
             return Results.Ok(await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt }).ToListAsync(ct));
         }).RequireAuthorization();
 
-        g.MapPost("/users", async (CreateUserRequest req, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        g.MapPost("/users", async (CreateUserRequest req, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService subs, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             var bad = req.Roles.Except(Roles.All).ToList();
@@ -198,6 +199,7 @@ public static class AuthEndpoints
             if (PasswordPolicy.Validate(req.Password, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (await db.Users.AnyAsync(x => x.Email == req.Email.ToLowerInvariant(), ct)) return Results.Problem("A user with that email already exists.", statusCode: 409);
+            if (req.Roles.Any(r => r != Roles.Employee)) await subs.EnsureCanAddUsersAsync(1, ct);
             var u = new User { Email = req.Email.ToLowerInvariant(), DisplayName = req.DisplayName, PasswordHash = PasswordHasher.Hash(req.Password), Roles = req.Roles, EmployeeId = req.EmployeeId, LegalEntityIds = req.LegalEntityIds ?? [], Phone = Phone(req.Phone), MustChangePassword = true };
             db.Users.Add(u);
             audit.Record("user.created", nameof(User), u.Id, new { u.Email, u.Roles });
@@ -205,7 +207,7 @@ public static class AuthEndpoints
             return Results.Created($"/api/payroll/auth/users/{u.Id}", new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId });
         }).RequireAuthorization();
 
-        g.MapPut("/users/{id:guid}", async (Guid id, UpdateUserRequest req, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, CancellationToken ct) =>
+        g.MapPut("/users/{id:guid}", async (Guid id, UpdateUserRequest req, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, SubscriptionService subs, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
@@ -218,6 +220,8 @@ public static class AuthEndpoints
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (string.IsNullOrWhiteSpace(req.DisplayName)) return Results.Problem("Enter a display name.", statusCode: 400);
 
+            // Becoming a staff account (reactivated, or given a role beyond Employee) needs room under the plan.
+            if (!SubscriptionService.IsCountedUser(u) && req.IsActive && req.Roles.Any(r => r != Roles.Employee)) await subs.EnsureCanAddUsersAsync(1, ct);
             var accessChanged = !u.Roles.Order().SequenceEqual(req.Roles.Order()) || u.IsActive != req.IsActive || u.EmployeeId != req.EmployeeId
                 || !u.LegalEntityIds.Order().SequenceEqual((req.LegalEntityIds ?? []).Order());
             var before = new { u.Roles, u.IsActive, u.EmployeeId, u.LegalEntityIds };

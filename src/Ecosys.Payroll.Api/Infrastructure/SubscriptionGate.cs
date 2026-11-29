@@ -30,14 +30,22 @@ public sealed class EntitlementCache(IMemoryCache cache)
 /// </summary>
 public sealed class SubscriptionGateMiddleware(RequestDelegate next, SaasOptions options)
 {
-    /// <summary>API areas that need <see cref="PlanFeatures.HrSuite"/>.</summary>
-    public static readonly string[] HrSuitePaths =
-        ["/api/payroll/recruitment", "/api/payroll/performance", "/api/payroll/learning", "/api/payroll/cases", "/api/payroll/positions", "/api/payroll/benefits", "/api/payroll/assets"];
+    /// <summary>
+    /// The API areas each plan feature switches on. A new module that isn't in every plan gets a feature in
+    /// <see cref="PlanFeatures"/> and its paths here.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string[]> FeaturePaths = new Dictionary<string, string[]>
+    {
+        [PlanFeatures.Recruitment] = ["/api/payroll/recruitment"],
+        [PlanFeatures.Performance] = ["/api/payroll/performance"],
+        [PlanFeatures.Learning] = ["/api/payroll/learning"],
+        [PlanFeatures.Cases] = ["/api/payroll/cases"],
+        [PlanFeatures.PeopleRecords] = ["/api/payroll/positions", "/api/payroll/benefits", "/api/payroll/assets"],
+        // Managing keys and webhooks, and the public API itself.
+        [PlanFeatures.Api] = ["/api/payroll/integrations", ApiClientGateMiddleware.ApiPrefix],
+    };
 
-    /// <summary>API areas that need <see cref="PlanFeatures.Api"/>: managing keys and webhooks, and the public API itself.</summary>
-    public static readonly string[] ApiPaths = ["/api/payroll/integrations", ApiClientGateMiddleware.ApiPrefix];
-
-    /// <summary>Inside HR-suite areas but part of every plan: beneficiaries matter for final dues on death in service.</summary>
+    /// <summary>Inside a feature's area but part of every plan: beneficiaries matter for final dues on death in service.</summary>
     private static readonly string[] CorePaths = ["/api/payroll/benefits/dependants"];
 
     /// <summary>Still writable while read-only: signing in and security, and billing (so the customer can pay or reactivate).</summary>
@@ -55,14 +63,10 @@ public sealed class SubscriptionGateMiddleware(RequestDelegate next, SaasOptions
         if (ent.Managed) { await next(http); return; }
 
         var path = http.Request.Path;
-        if (!ent.Has(PlanFeatures.HrSuite) && HrSuitePaths.Any(p => path.StartsWithSegments(p)) && !CorePaths.Any(p => path.StartsWithSegments(p)))
+        if (!CorePaths.Any(p => path.StartsWithSegments(p))
+            && FeaturePaths.FirstOrDefault(f => !ent.Has(f.Key) && f.Value.Any(p => path.StartsWithSegments(p))) is { Key: { } missing })
         {
-            await Refuse(http, "Not in your plan", "FEATURE_NOT_IN_PLAN", $"This module is not part of the {ent.PlanName} plan. An administrator can upgrade under Billing.");
-            return;
-        }
-        if (!ent.Has(PlanFeatures.Api) && ApiPaths.Any(p => path.StartsWithSegments(p)))
-        {
-            await Refuse(http, "Not in your plan", "FEATURE_NOT_IN_PLAN", $"Connecting other systems through the API is not part of the {ent.PlanName} plan. An administrator can upgrade under Billing.");
+            await Refuse(http, "Not in your plan", "FEATURE_NOT_IN_PLAN", $"{PlanFeatures.Labels[missing]} is not part of your {ent.PlanName} plan. An administrator can upgrade under Billing.");
             return;
         }
         var writes = !(HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method) || HttpMethods.IsOptions(http.Request.Method));

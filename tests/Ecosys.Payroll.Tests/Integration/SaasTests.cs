@@ -138,7 +138,7 @@ public partial class SaasTests(SaasFixture app) : IClassFixture<SaasFixture>
         var status = await admin.GetJson($"{B}/billing/status");
         Assert.Equal("Trialing", status["status"].Str());
         Assert.Equal(14, status["trialDaysLeft"]!.GetValue<int>());
-        Assert.Contains(PlanFeatures.HrSuite, status["features"]!.AsArray().Select(f => f!.GetValue<string>()));
+        Assert.Contains(PlanFeatures.Recruitment, status["features"]!.AsArray().Select(f => f!.GetValue<string>()));
         Assert.Equal(200, (int)(await admin.GetAsync($"{B}/performance/cycles")).StatusCode);
 
         // One account per employer PIN, reserved codes refused.
@@ -169,7 +169,7 @@ public partial class SaasTests(SaasFixture app) : IClassFixture<SaasFixture>
         var hr = await admin.GetAsync($"{B}/performance/cycles");
         Assert.Equal(HttpStatusCode.PaymentRequired, hr.StatusCode);
         Assert.Equal("FEATURE_NOT_IN_PLAN", await Code(hr));
-        Assert.DoesNotContain(PlanFeatures.HrSuite, (await admin.GetJson($"{B}/billing/status"))["features"]!.AsArray().Select(f => f!.GetValue<string>()));
+        Assert.DoesNotContain(PlanFeatures.Recruitment, (await admin.GetJson($"{B}/billing/status"))["features"]!.AsArray().Select(f => f!.GetValue<string>()));
 
         // Customers can't pick private plans; they can move to a public plan they fit in, which lifts the limits.
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{B}/billing/plan", new { planCode = "enterprise" })).StatusCode);

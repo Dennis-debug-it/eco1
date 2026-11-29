@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
 import { priceLine, type PlanView } from '../../lib/billing'
@@ -68,6 +68,8 @@ export default function OrganisationProfilePage() {
           <span aria-hidden style={{ display: 'inline-block', width: 20 }}>{s.done ? '✓' : '○'}</span><span className={s.done ? '' : 'muted'}>{s.label}</span><span className="sr-only">{s.done ? ' (done)' : ' (not yet)'}</span>
         </li>)}</ul>
       </div>
+
+      {s && <Entitlements id={id} canEdit={billing} />}
 
       {(billing || can(PP.TenantsManage)) && <div className="card">
         <h3>Actions</h3>
@@ -170,6 +172,96 @@ function AddAdministrator({ d, onClose }: { d: TenantDetail; onClose: () => void
         </div>
         <Field label="Why, and how you confirmed it (sent to the existing administrators)"><input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} required /></Field>
         <button className="btn primary" disabled={save.isPending}>Add administrator</button>
+      </form>
+    </Modal>
+  )
+}
+
+type EntitlementView = {
+  managed: boolean; plan?: { code: string; name: string }; limitsReason?: string
+  features: { feature: string; label: string; inPlan: boolean; effective: boolean; override?: { enabled: boolean; reason: string; expiresOn?: string; setByName?: string; expired: boolean } | null }[]
+  limits: { key: string; label: string; plan?: number | null; override?: number | null; effective?: number | null; used: number }[]
+}
+
+function Entitlements({ id, canEdit }: { id: string; canEdit: boolean }) {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['platform-entitlements', id], queryFn: () => api.get<EntitlementView>(`/api/platform/tenants/${id}/entitlements`) })
+  const [change, setChange] = useState<{ feature: string; label: string; enabled: boolean } | null>(null)
+  const [limits, setLimits] = useState(false)
+  const refresh = () => qc.invalidateQueries({ queryKey: ['platform-entitlements', id] })
+  const reset = useMutation({ mutationFn: (feature: string) => api.put(`/api/platform/tenants/${id}/features/${feature}`, { enabled: null }), onSuccess: refresh })
+  if (!q.data) return <div className="card"><h3>Entitlements</h3>{q.error ? <ErrorBox error={q.error} /> : <Loading />}</div>
+  const e = q.data
+  return (
+    <div className="card">
+      <h3>Entitlements</h3>
+      <p className="small muted" style={{ marginTop: 0 }}>What the {e.plan?.name} plan gives, adjusted for this organisation. Payroll, statutory returns, employees, leave and self-service are in every plan.</p>
+      <ErrorBox error={reset.error} />
+      <div className="grid c2">
+        <div className="table-wrap"><table>
+          <thead><tr><th>Feature</th><th>Plan</th><th>Now</th><th /></tr></thead>
+          <tbody>{e.features.map(f => <tr key={f.feature}>
+            <td>{f.label}{f.override && !f.override.expired && <div className="small muted">{f.override.enabled ? 'Switched on' : 'Switched off'}{f.override.expiresOn ? ` until ${fmt.date(f.override.expiresOn)}` : ''}: {f.override.reason}</div>}</td>
+            <td>{f.inPlan ? 'Yes' : 'No'}</td>
+            <td>{f.effective ? <Badge status="Active">On</Badge> : <Badge status="neutral">Off</Badge>}</td>
+            <td style={{ whiteSpace: 'nowrap' }}>{canEdit && <>
+              <button className="btn sm" onClick={() => setChange({ feature: f.feature, label: f.label, enabled: !f.effective })}>{f.effective ? 'Switch off' : 'Switch on'}</button>
+              {f.override && <> <button className="btn sm" disabled={reset.isPending} onClick={() => reset.mutate(f.feature)}>Use plan</button></>}
+            </>}</td>
+          </tr>)}</tbody>
+        </table></div>
+        <div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Limit</th><th className="num">Used</th><th className="num">Plan</th><th className="num">Agreed</th></tr></thead>
+            <tbody>{e.limits.map(l => <tr key={l.key}>
+              <td>{l.label}</td><td className="num">{l.used}{l.effective != null && l.used >= l.effective && <span className="muted"> (full)</span>}</td>
+              <td className="num">{l.plan ?? '∞'}</td><td className="num">{l.override ?? '—'}</td>
+            </tr>)}</tbody>
+          </table></div>
+          {e.limitsReason && <p className="small muted">Agreed limits: {e.limitsReason}</p>}
+          <p className="small muted">Staff accounts are users with any role besides Employee; self-service accounts are free.</p>
+          {canEdit && <button className="btn sm" onClick={() => setLimits(true)}>Change limits</button>}
+        </div>
+      </div>
+      {change && <FeatureDialog id={id} change={change} onClose={() => { setChange(null); refresh() }} />}
+      {limits && <LimitsDialog id={id} e={e} onClose={() => { setLimits(false); refresh() }} />}
+    </div>
+  )
+}
+
+function FeatureDialog({ id, change, onClose }: { id: string; change: { feature: string; label: string; enabled: boolean }; onClose: () => void }) {
+  const [f, setF] = useState({ reason: '', expiresOn: '' })
+  const save = useMutation({ mutationFn: () => api.put(`/api/platform/tenants/${id}/features/${change.feature}`, { enabled: change.enabled, reason: f.reason, expiresOn: f.expiresOn || null }), onSuccess: onClose })
+  return (
+    <Modal title={`${change.enabled ? 'Switch on' : 'Switch off'} ${change.label}`} onClose={onClose}>
+      <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
+        <ErrorBox error={save.error} />
+        <Field label="Reason (kept in the organisation's audit log)"><input value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} placeholder="e.g. three-month pilot agreed with the director" required /></Field>
+        <Field label="Until (empty = until changed)"><input type="date" value={f.expiresOn} min={isoDate(0)} onChange={e => setF({ ...f, expiresOn: e.target.value })} /></Field>
+        <p className="small muted">Applies within a minute. {change.enabled ? 'When it ends, the plan decides again.' : 'Their records in this module are kept and come back when it is switched on.'}</p>
+        <button className="btn primary" disabled={save.isPending}>{change.enabled ? 'Switch on' : 'Switch off'}</button>
+      </form>
+    </Modal>
+  )
+}
+
+function LimitsDialog({ id, e, onClose }: { id: string; e: EntitlementView; onClose: () => void }) {
+  const get = (k: string) => e.limits.find(l => l.key === k)?.override ?? null
+  const [f, setF] = useState({ maxEmployees: get('employees'), maxLegalEntities: get('legalEntities'), maxUsers: get('users'), reason: e.limitsReason ?? '' })
+  const save = useMutation({ mutationFn: () => api.put(`/api/platform/tenants/${id}/limits`, f), onSuccess: onClose })
+  const num = (k: 'maxEmployees' | 'maxLegalEntities' | 'maxUsers') => (ev: { target: { value: string } }) => setF({ ...f, [k]: ev.target.value === '' ? null : Number(ev.target.value) })
+  return (
+    <Modal title="Limits for this organisation" onClose={onClose}>
+      <form onSubmit={ev => { ev.preventDefault(); save.mutate() }}>
+        <ErrorBox error={save.error} />
+        <p className="small muted">Leave a box empty to use the plan's limit. A limit below current use stops new additions but never removes anything.</p>
+        <div className="form-grid">
+          <Field label="Employees"><input type="number" min="1" value={f.maxEmployees ?? ''} onChange={num('maxEmployees')} /></Field>
+          <Field label="Companies"><input type="number" min="1" value={f.maxLegalEntities ?? ''} onChange={num('maxLegalEntities')} /></Field>
+          <Field label="Staff accounts"><input type="number" min="1" value={f.maxUsers ?? ''} onChange={num('maxUsers')} /></Field>
+        </div>
+        <Field label="Reason (e.g. the agreement these come from)"><input value={f.reason} onChange={ev => setF({ ...f, reason: ev.target.value })} /></Field>
+        <button className="btn primary" disabled={save.isPending}>Save limits</button>
       </form>
     </Modal>
   )

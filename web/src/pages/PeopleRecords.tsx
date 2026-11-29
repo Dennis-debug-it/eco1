@@ -13,7 +13,7 @@ type Tab = 'documents' | 'positions' | 'benefits' | 'assets' | 'dependants' | 'c
 
 export default function PeopleRecordsPage() {
   const { can } = useAuth()
-  const hrSuite = usePlanFeature(Feature.HrSuite)
+  const hrSuite = usePlanFeature(Feature.PeopleRecords)
   const tabs = [
     ...(can(P.HrDocuments) ? [{ id: 'documents' as Tab, label: 'Documents' }] : []),
     ...(hrSuite ? [{ id: 'positions' as Tab, label: 'Positions & headcount' }] : []),

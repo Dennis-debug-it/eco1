@@ -20,7 +20,7 @@ public sealed record ExtendTrialBody(DateOnly Until);
 public sealed record ReasonBody(string Reason);
 public sealed record RecordPaymentBody(decimal Amount, BillingPaymentMethod Method, string Reference, DateTimeOffset? ReceivedAt, string? Notes);
 public sealed record PlanBody(string Code, string Name, string? Description, decimal MonthlyBaseFee, int IncludedEmployees, decimal PricePerAdditionalEmployee,
-    int? MaxEmployees, int? MaxLegalEntities, List<string>? Features, bool IsPublic, bool IsActive, int SortOrder, string? Currency);
+    int? MaxEmployees, int? MaxLegalEntities, List<string>? Features, bool IsPublic, bool IsActive, int SortOrder, string? Currency, int? MaxUsers = null);
 
 /// <summary>
 /// The operator console: customers, subscriptions, invoices, payments and the price list. Operators only (see
@@ -260,6 +260,7 @@ public static partial class PlatformEndpoints
         }).Need(PlatformPermissions.PlansManage);
 
         g.MapTenantManagement();
+        g.MapEntitlements();
         g.MapOperatorAccounts();
     }
 
@@ -341,12 +342,12 @@ public static partial class PlatformEndpoints
     {
         if (string.IsNullOrWhiteSpace(b.Name)) throw new DomainException("Enter a plan name.", "VALIDATION");
         if (b.MonthlyBaseFee < 0 || b.PricePerAdditionalEmployee < 0 || b.IncludedEmployees < 0) throw new DomainException("Prices and included employees cannot be negative.", "VALIDATION");
-        if (b.MaxEmployees is < 1 || b.MaxLegalEntities is < 1) throw new DomainException("Limits must be at least 1, or empty for no limit.", "VALIDATION");
+        if (b.MaxEmployees is < 1 || b.MaxLegalEntities is < 1 || b.MaxUsers is < 1) throw new DomainException("Limits must be at least 1, or empty for no limit.", "VALIDATION");
         if (b.MaxEmployees is { } max && max < b.IncludedEmployees) throw new DomainException("The employee limit cannot be lower than the included employees.", "VALIDATION");
         var unknown = (b.Features ?? []).Except(PlanFeatures.All).ToList();
         if (unknown.Count > 0) throw new DomainException($"Unknown features: {string.Join(", ", unknown)}.", "VALIDATION");
         p.Name = b.Name.Trim(); p.Description = b.Description?.Trim(); p.MonthlyBaseFee = b.MonthlyBaseFee; p.IncludedEmployees = b.IncludedEmployees;
-        p.PricePerAdditionalEmployee = b.PricePerAdditionalEmployee; p.MaxEmployees = b.MaxEmployees; p.MaxLegalEntities = b.MaxLegalEntities;
+        p.PricePerAdditionalEmployee = b.PricePerAdditionalEmployee; p.MaxEmployees = b.MaxEmployees; p.MaxLegalEntities = b.MaxLegalEntities; p.MaxUsers = b.MaxUsers;
         p.Features = (b.Features ?? []).Distinct().ToList(); p.IsPublic = b.IsPublic; p.IsActive = b.IsActive; p.SortOrder = b.SortOrder;
         if (!string.IsNullOrWhiteSpace(b.Currency)) p.Currency = b.Currency.Trim().ToUpperInvariant();
     }

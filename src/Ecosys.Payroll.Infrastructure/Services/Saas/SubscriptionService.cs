@@ -12,8 +12,9 @@ using Microsoft.Extensions.Configuration;
 namespace Ecosys.Payroll.Infrastructure.Services.Saas;
 
 /// <summary>What the caller's tenant may do under its plan. <see cref="Managed"/> tenants (no subscription, or SaaS off) are unrestricted.</summary>
+/// <remarks><see cref="Features"/> and the limits are effective values: the plan's, adjusted by the operator's overrides.</remarks>
 public sealed record Entitlements(bool Managed, SubscriptionStatus? Status, string? PlanCode, string? PlanName, IReadOnlyList<string> Features,
-    int? MaxEmployees, int? MaxLegalEntities, DateOnly? TrialEndsOn, bool Activated, bool CancelAtPeriodEnd, string? SuspensionReason)
+    int? MaxEmployees, int? MaxLegalEntities, DateOnly? TrialEndsOn, bool Activated, bool CancelAtPeriodEnd, string? SuspensionReason, int? MaxUsers = null)
 {
     public static readonly Entitlements Unrestricted = new(true, null, null, null, PlanFeatures.All, null, null, null, true, false, null);
     public bool ReadOnly => Status is SubscriptionStatus.Suspended or SubscriptionStatus.Cancelled;
@@ -60,13 +61,34 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
             var row = await db.Subscriptions.Where(s => s.TenantId == tenantId)
                 .Join(db.Plans.IgnoreQueryFilters(), s => s.PlanId, p => p.Id, (s, p) => new { s, p }).AsNoTracking().FirstOrDefaultAsync(ct);
             if (row is null) return Entitlements.Unrestricted;
-            return new Entitlements(false, row.s.Status, row.p.Code, row.p.Name, row.p.Features, row.p.MaxEmployees, row.p.MaxLegalEntities,
-                row.s.TrialEndsOn, row.s.ActivatedAt is not null, row.s.CancelAtPeriodEnd, row.s.SuspensionReason);
+            var today = BusinessClock.Today();
+            var overrides = (await db.TenantFeatureOverrides.Where(o => o.TenantId == tenantId).AsNoTracking().ToListAsync(ct)).Where(o => o.AppliesOn(today)).ToList();
+            var features = row.p.Features.Except(overrides.Where(o => !o.Enabled).Select(o => o.Feature))
+                .Union(overrides.Where(o => o.Enabled).Select(o => o.Feature)).Where(PlanFeatures.All.Contains).ToList();
+            return new Entitlements(false, row.s.Status, row.p.Code, row.p.Name, features, row.s.MaxEmployeesOverride ?? row.p.MaxEmployees,
+                row.s.MaxLegalEntitiesOverride ?? row.p.MaxLegalEntities, row.s.TrialEndsOn, row.s.ActivatedAt is not null, row.s.CancelAtPeriodEnd,
+                row.s.SuspensionReason, row.s.MaxUsersOverride ?? row.p.MaxUsers);
         }
         finally { db.IgnoreTenantFilter = was; }
     }
 
     public Task<int> HeadcountAsync(CancellationToken ct = default) => db.Employees.CountAsync(e => CountedStatuses.Contains(e.Status), ct);
+
+    /// <summary>Staff accounts: active users with any role besides Employee. Self-service-only accounts are free.</summary>
+    public static bool IsCountedUser(User u) => u.IsActive && u.Roles.Any(r => r != Roles.Employee);
+
+    public async Task<int> StaffUsersAsync(CancellationToken ct = default) =>
+        (await db.Users.Where(u => u.IsActive).Select(u => u.Roles).ToListAsync(ct)).Count(r => r.Any(x => x != Roles.Employee));
+
+    /// <summary>Call before an account starts counting as staff: created with a staff role, given one, or reactivated with one.</summary>
+    public async Task EnsureCanAddUsersAsync(int adding = 1, CancellationToken ct = default)
+    {
+        var ent = await GetEntitlementsAsync(tenant.RequireTenant(), ct);
+        if (ent.Managed || ent.MaxUsers is not { } max) return;
+        var now = await StaffUsersAsync(ct);
+        if (now + adding > max)
+            throw new PlanLimitException($"Your {ent.PlanName} plan covers {max} staff accounts and you have {now}. Employees' self-service accounts don't count. Upgrade your plan under Billing, or deactivate an account you no longer need.");
+    }
 
     /// <summary>Call before adding employees (or returning a leaver to the books).</summary>
     public async Task EnsureCanAddEmployeesAsync(int adding = 1, CancellationToken ct = default)
@@ -153,12 +175,16 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         db.IgnoreTenantFilter = true;
         try
         {
+            // Limits agreed for this customer stay with them when the plan changes.
             var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && CountedStatuses.Contains(e.Status), ct);
             var entities = await db.LegalEntities.CountAsync(e => e.TenantId == sub.TenantId, ct);
-            if (plan.MaxEmployees is { } maxE && headcount > maxE)
+            var staff = (await db.Users.Where(u => u.TenantId == sub.TenantId && u.IsActive).Select(u => u.Roles).ToListAsync(ct)).Count(r => r.Any(x => x != Roles.Employee));
+            if ((sub.MaxEmployeesOverride ?? plan.MaxEmployees) is { } maxE && headcount > maxE)
                 throw new PlanLimitException($"The {plan.Name} plan covers up to {maxE} employees and you have {headcount}.");
-            if (plan.MaxLegalEntities is { } maxL && entities > maxL)
+            if ((sub.MaxLegalEntitiesOverride ?? plan.MaxLegalEntities) is { } maxL && entities > maxL)
                 throw new PlanLimitException($"The {plan.Name} plan covers {maxL} {(maxL == 1 ? "company" : "companies")} and you have {entities}.");
+            if ((sub.MaxUsersOverride ?? plan.MaxUsers) is { } maxU && staff > maxU)
+                throw new PlanLimitException($"The {plan.Name} plan covers {maxU} staff accounts and you have {staff}.");
         }
         finally { db.IgnoreTenantFilter = was; }
         sub.PlanId = plan.Id;

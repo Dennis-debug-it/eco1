@@ -84,7 +84,7 @@ export default function App() {
   // Operators work in the platform organisation, which holds no payroll: they get the console's own menu.
   const operatorOnly = user.roles.length > 0 && user.roles.every(r => OperatorRoles.includes(r))
   const b = billing.data
-  const hrSuite = !b || b.managed || b.features.includes(Feature.HrSuite)
+  const inPlan = (f: string) => !b || b.managed || b.features.includes(f)
   const manager = (hrMe.data?.directReports ?? 0) > 0
   const staff = !!user.employeeId
   const count = (n?: number) => (n ? ` (${n})` : '')
@@ -102,14 +102,14 @@ export default function App() {
     { to: '/employees', label: 'Employees', show: can(P.EmployeesRead), section: 'People' },
     { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
     { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
-    { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (hrSuite && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
-    { to: '/recruitment', label: 'Recruitment', show: can(P.HrRecruitment) && hrSuite },
+    { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
+    { to: '/recruitment', label: 'Recruitment', show: can(P.HrRecruitment) && inPlan(Feature.Recruitment) },
     { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
     { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff, section: 'HR' },
-    { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && hrSuite },
-    { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && hrSuite },
+    { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
+    { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && inPlan(Feature.Learning) },
     { to: '/expenses', label: `Expenses${count(hrMe.data?.pendingExpenses)}`, show: can(P.ExpensesFinance) || staff },
-    { to: '/cases', label: 'Cases', show: can(P.HrCases) && hrSuite },
+    { to: '/cases', label: 'Cases', show: can(P.HrCases) && inPlan(Feature.Cases) },
     { to: '/hr-analytics', label: 'HR analytics', show: can(P.ReportsRead) },
     { to: '/compensation', label: 'Compensation', show: can(P.CompensationManage) || can(P.SalaryRead), section: 'Payroll' },
     { to: '/payroll', label: 'Payroll processing', show: can(P.SalaryRead) },

@@ -79,7 +79,7 @@ function PaymentDialog({ inv, onClose }: { inv: InvoiceRow; onClose: () => void 
   )
 }
 
-const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, features: [] as string[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
+const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, maxUsers: null as number | null, features: [] as string[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
 
 function Plans() {
   const { can } = useAuth()
@@ -95,7 +95,7 @@ function Plans() {
         <thead><tr><th>Plan</th><th>Price</th><th>Limits</th><th>Features</th><th>Visibility</th><th className="num">Subscribers</th><th /></tr></thead>
         <tbody>{q.data?.map(({ plan: p, subscribers }) => <tr key={p.id}>
           <td><b>{p.name}</b><div className="mono small muted">{p.code}</div></td><td className="small" style={{ whiteSpace: 'normal' }}>{priceLine(p)}</td>
-          <td className="small">{p.maxEmployees ?? '∞'} employees · {p.maxLegalEntities ?? '∞'} companies</td>
+          <td className="small">{p.maxEmployees ?? '∞'} employees · {p.maxLegalEntities ?? '∞'} companies · {p.maxUsers ?? '∞'} staff accounts</td>
           <td className="small">{p.features.map(f => featureLabel[f] ?? f).join(', ') || '—'}</td>
           <td>{!p.isActive ? <Badge status="Cancelled">Retired</Badge> : p.isPublic ? <Badge status="Active">Public</Badge> : <Badge status="neutral">Private</Badge>}</td>
           <td className="num">{subscribers}</td><td>{edits && <button className="btn sm" onClick={() => setEdit(p)}>Edit</button>}</td>
@@ -110,7 +110,7 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
   const [f, setF] = useState(plan ? { ...blankPlan, ...plan, description: plan.description ?? '' } : blankPlan)
   const save = useMutation({ mutationFn: () => plan ? api.put(`/api/platform/plans/${plan.id}`, f) : api.post('/api/platform/plans', f), onSuccess: onClose })
   const num = (k: 'monthlyBaseFee' | 'includedEmployees' | 'pricePerAdditionalEmployee' | 'sortOrder') => (e: { target: { value: string } }) => setF({ ...f, [k]: Number(e.target.value) })
-  const opt = (k: 'maxEmployees' | 'maxLegalEntities') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) })
+  const opt = (k: 'maxEmployees' | 'maxLegalEntities' | 'maxUsers') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) })
   return (
     <Modal title={plan ? `Edit ${plan.name}` : 'New plan'} onClose={onClose}>
       <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
@@ -124,6 +124,7 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
           <Field label={`Price per extra employee (${f.currency})`}><input type="number" min="0" step="0.01" value={f.pricePerAdditionalEmployee} onChange={num('pricePerAdditionalEmployee')} /></Field>
           <Field label="Employee limit (empty = none)"><input type="number" min="1" value={f.maxEmployees ?? ''} onChange={opt('maxEmployees')} /></Field>
           <Field label="Company limit (empty = none)"><input type="number" min="1" value={f.maxLegalEntities ?? ''} onChange={opt('maxLegalEntities')} /></Field>
+          <Field label="Staff account limit (empty = none)"><input type="number" min="1" value={f.maxUsers ?? ''} onChange={opt('maxUsers')} title="Users with any role besides Employee. Self-service accounts are free." /></Field>
           <Field label="Sort order"><input type="number" value={f.sortOrder} onChange={num('sortOrder')} /></Field>
         </div>
         <Field label="Description"><input value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>

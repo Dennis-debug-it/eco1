@@ -19,7 +19,7 @@ public static class BillingEndpoints
 {
     public static object PlanView(Plan p) => new
     {
-        p.Id, p.Code, p.Name, p.Description, p.Currency, p.MonthlyBaseFee, p.IncludedEmployees, p.PricePerAdditionalEmployee, p.MaxEmployees, p.MaxLegalEntities, p.Features, p.IsPublic, p.IsActive, p.SortOrder,
+        p.Id, p.Code, p.Name, p.Description, p.Currency, p.MonthlyBaseFee, p.IncludedEmployees, p.PricePerAdditionalEmployee, p.MaxEmployees, p.MaxLegalEntities, p.MaxUsers, p.Features, p.IsPublic, p.IsActive, p.SortOrder,
     };
 
     public static void MapBilling(this RouteGroupBuilder api)
@@ -32,7 +32,7 @@ public static class BillingEndpoints
             var ent = await subs.GetEntitlementsAsync(ctx.RequireTenant(), ct);
             object? usage = null;
             if (!ent.Managed && ctx.Has(Permissions.BillingManage))
-                usage = new { employees = await subs.HeadcountAsync(ct), ent.MaxEmployees, legalEntities = await db.LegalEntities.CountAsync(ct), ent.MaxLegalEntities };
+                usage = new { employees = await subs.HeadcountAsync(ct), ent.MaxEmployees, legalEntities = await db.LegalEntities.CountAsync(ct), ent.MaxLegalEntities, users = await subs.StaffUsersAsync(ct), ent.MaxUsers };
             var today = BusinessClock.Today();
             return Results.Ok(new
             {
