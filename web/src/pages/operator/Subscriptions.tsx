@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
-import { featureLabel, priceLine, termLine, type PlanView } from '../../lib/billing'
+import { featureLabel, priceLine, termLine, usageLine, usageMeters, type PlanView, type UsagePrice } from '../../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../../components/ui'
 import { Link } from 'react-router-dom'
 import { usePlans, type InvoiceRow } from './shared'
@@ -148,7 +148,7 @@ function PaymentDialog({ inv, onClose }: { inv: InvoiceRow; onClose: () => void 
   )
 }
 
-const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, maxUsers: null as number | null, quarterlyDiscountPercent: null as number | null, annualDiscountPercent: null as number | null, features: [] as string[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
+const blankPlan = { code: '', name: '', description: '', monthlyBaseFee: 0, includedEmployees: 0, pricePerAdditionalEmployee: 0, maxEmployees: null as number | null, maxLegalEntities: null as number | null, maxUsers: null as number | null, quarterlyDiscountPercent: null as number | null, annualDiscountPercent: null as number | null, features: [] as string[], usagePrices: [] as UsagePrice[], isPublic: true, isActive: true, sortOrder: 10, currency: 'KES' }
 
 function Plans() {
   const { can } = useAuth()
@@ -163,7 +163,7 @@ function Plans() {
       {q.isLoading ? <Loading /> : <div className="table-wrap"><table>
         <thead><tr><th>Plan</th><th>Price</th><th>Limits</th><th>Features</th><th>Visibility</th><th className="num">Subscribers</th><th /></tr></thead>
         <tbody>{q.data?.map(({ plan: p, subscribers }) => <tr key={p.id}>
-          <td><b>{p.name}</b><div className="mono small muted">{p.code}</div></td><td className="small" style={{ whiteSpace: 'normal', minWidth: 240 }}>{priceLine(p)}{termLine(p) && <div className="muted">{termLine(p)}</div>}</td>
+          <td><b>{p.name}</b><div className="mono small muted">{p.code}</div></td><td className="small" style={{ whiteSpace: 'normal', minWidth: 240 }}>{priceLine(p)}{termLine(p) && <div className="muted">{termLine(p)}</div>}{usageLine(p) && <div className="muted">{usageLine(p)}</div>}</td>
           <td className="small">{p.maxEmployees ?? '∞'} employees · {p.maxLegalEntities ?? '∞'} companies · {p.maxUsers ?? '∞'} staff accounts</td>
           <td className="small" style={{ whiteSpace: 'normal', minWidth: 220 }}>{p.features.map(f => featureLabel[f] ?? f).join(', ') || '—'}</td>
           <td>{!p.isActive ? <Badge status="Cancelled">Retired</Badge> : p.isPublic ? <Badge status="Active">Public</Badge> : <Badge status="neutral">Private</Badge>}</td>
@@ -176,7 +176,9 @@ function Plans() {
 }
 
 function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => void }) {
-  const [f, setF] = useState(plan ? { ...blankPlan, ...plan, description: plan.description ?? '' } : blankPlan)
+  const [f, setF] = useState(plan ? { ...blankPlan, ...plan, description: plan.description ?? '', usagePrices: plan.usagePrices ?? [] } : blankPlan)
+  const setUsage = (i: number, patch: Partial<UsagePrice>) => setF({ ...f, usagePrices: f.usagePrices.map((u, j) => j === i ? { ...u, ...patch } : u) })
+  const unpriced = Object.keys(usageMeters).filter(m => !f.usagePrices.some(u => u.meter === m))
   const save = useMutation({ mutationFn: () => plan ? api.put(`/api/platform/plans/${plan.id}`, f) : api.post('/api/platform/plans', f), onSuccess: onClose })
   const num = (k: 'monthlyBaseFee' | 'includedEmployees' | 'pricePerAdditionalEmployee' | 'sortOrder') => (e: { target: { value: string } }) => setF({ ...f, [k]: Number(e.target.value) })
   const opt = (k: 'maxEmployees' | 'maxLegalEntities' | 'maxUsers' | 'quarterlyDiscountPercent' | 'annualDiscountPercent') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? null : Number(e.target.value) })
@@ -199,6 +201,23 @@ function PlanDialog({ plan, onClose }: { plan: PlanView | null; onClose: () => v
           <Field label="Sort order"><input type="number" value={f.sortOrder} onChange={num('sortOrder')} /></Field>
         </div>
         <Field label="Description"><input value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
+        <h4>Usage charges</h4>
+        <p className="small muted" style={{ marginTop: 0 }}>Optional. Usage above the monthly allowance is invoiced each month in arrears, in whole units, with the extra employees.</p>
+        {f.usagePrices.length > 0 && <div className="table-wrap"><table>
+          <thead><tr><th>Usage</th><th>Included a month</th><th>Charged per</th><th>Price ({f.currency})</th><th /></tr></thead>
+          <tbody>{f.usagePrices.map((u, i) => <tr key={u.meter}>
+            <td>{usageMeters[u.meter] ?? u.meter}</td>
+            <td><input type="number" min="0" value={u.included} onChange={e => setUsage(i, { included: Number(e.target.value) })} aria-label="Included a month" /></td>
+            <td><input type="number" min="1" value={u.unitSize} onChange={e => setUsage(i, { unitSize: Number(e.target.value) })} aria-label="Charged per" /></td>
+            <td><input type="number" min="0" step="0.01" value={u.pricePerUnit} onChange={e => setUsage(i, { pricePerUnit: Number(e.target.value) })} aria-label="Price" /></td>
+            <td><button type="button" className="btn sm" onClick={() => setF({ ...f, usagePrices: f.usagePrices.filter((_, j) => j !== i) })}>Remove</button></td>
+          </tr>)}</tbody>
+        </table></div>}
+        {unpriced.length > 0 && <div className="toolbar">
+          <select value="" onChange={e => e.target.value && setF({ ...f, usagePrices: [...f.usagePrices, { meter: e.target.value, included: 0, unitSize: e.target.value === 'api_calls' ? 1000 : 1, pricePerUnit: 0 }] })} aria-label="Add a usage charge">
+            <option value="">Add a usage charge…</option>{unpriced.map(m => <option key={m} value={m}>{usageMeters[m]}</option>)}
+          </select>
+        </div>}
         <div className="toolbar">
           {Object.entries(featureLabel).map(([code, label]) => (
             <label key={code} className="small" style={{ marginRight: 12 }}><input type="checkbox" checked={f.features.includes(code)} onChange={e => setF({ ...f, features: e.target.checked ? [...f.features, code] : f.features.filter(x => x !== code) })} /> {label}</label>

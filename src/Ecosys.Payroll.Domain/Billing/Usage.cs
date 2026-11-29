@@ -28,3 +28,34 @@ public class ApiCallCount : TenantEntity
     public DateOnly Day { get; set; }
     public long Calls { get; set; }
 }
+
+/// <summary>Usage a plan can put a price on. Counted at invoice time for the month invoiced (storage: as it stands then).</summary>
+public static class UsageMeters
+{
+    public const string ApiCalls = "api_calls", Sms = "sms", WhatsApp = "whatsapp", StorageGb = "storage_gb";
+
+    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
+    {
+        [ApiCalls] = "Public API calls", [Sms] = "SMS messages", [WhatsApp] = "WhatsApp messages", [StorageGb] = "File storage (GB)",
+    };
+
+    public static IEnumerable<string> All => Labels.Keys;
+
+    /// <summary>
+    /// Messages Ecosys sends about the service itself (billing, support, data requests, announcements, operator alerts):
+    /// never charged to the customer.
+    /// </summary>
+    public static readonly string[] OwnTemplatePrefixes = ["billing.", "support.", "data.", "platform.", "announcement"];
+}
+
+/// <summary>
+/// One metered price on a plan: <see cref="Included"/> a month free, then <see cref="PricePerUnit"/> for each
+/// <see cref="UnitSize"/> (or part of one) above it. E.g. 100,000 API calls included, then 50 per 1,000.
+/// </summary>
+public sealed class UsagePrice
+{
+    public required string Meter { get; set; }
+    public decimal Included { get; set; }
+    public decimal UnitSize { get; set; } = 1;
+    public decimal PricePerUnit { get; set; }
+}

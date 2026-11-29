@@ -39,6 +39,7 @@ public partial class PayrollDbContext
         {
             e.HasIndex(x => x.Code).IsUnique();
             e.Property(x => x.Features).HasColumnType("jsonb");
+            e.Property(x => x.UsagePrices).HasColumnType("jsonb").HasConversion(JsonConverter(() => new List<UsagePrice>()), JsonComparer<List<UsagePrice>>()).HasDefaultValueSql("'[]'::jsonb");
             e.Property(x => x.QuarterlyDiscountPercent).HasPrecision(5, 2);
             e.Property(x => x.AnnualDiscountPercent).HasPrecision(5, 2);
             e.HasQueryFilter(x => !x.IsDeleted);

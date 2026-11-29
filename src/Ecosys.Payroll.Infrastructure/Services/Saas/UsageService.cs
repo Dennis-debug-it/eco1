@@ -112,3 +112,28 @@ public sealed class UsageJob(IServiceScopeFactory scopes, ApiCallMeter meter, Jo
         }
     }
 }
+
+/// <summary>Measures an organisation's metered usage for a billing period, from the records themselves (not the snapshots).</summary>
+public static class UsageMeasure
+{
+    public static async Task<Dictionary<string, decimal>> ForPeriodAsync(PayrollDbContext db, Guid tenantId, DateOnly start, DateOnly end, CancellationToken ct)
+    {
+        var from = new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue), BusinessClock.Zone.GetUtcOffset(start.ToDateTime(TimeOnly.MinValue)));
+        var to = new DateTimeOffset(end.AddDays(1).ToDateTime(TimeOnly.MinValue), BusinessClock.Zone.GetUtcOffset(end.AddDays(1).ToDateTime(TimeOnly.MinValue)));
+        var api = await db.ApiCallCounts.Where(c => c.TenantId == tenantId && c.Day >= start && c.Day <= end).SumAsync(c => c.Calls, ct);
+        var own = UsageMeters.OwnTemplatePrefixes;
+        var sent = (await db.NotificationMessages
+                .Where(m => m.TenantId == tenantId && m.Status == NotificationStatus.Sent && m.SentAt >= from && m.SentAt < to
+                            && (m.Channel == NotificationChannel.Sms || m.Channel == NotificationChannel.WhatsApp))
+                .Select(m => new { m.Channel, m.Template }).ToListAsync(ct))
+            .Where(m => !own.Any(p => m.Template.StartsWith(p, StringComparison.Ordinal))).ToList();
+        var bytes = await db.StoredFiles.Where(f => f.TenantId == tenantId).SumAsync(f => (long?)f.Size, ct) ?? 0;
+        return new Dictionary<string, decimal>
+        {
+            [UsageMeters.ApiCalls] = api,
+            [UsageMeters.Sms] = sent.Count(m => m.Channel == NotificationChannel.Sms),
+            [UsageMeters.WhatsApp] = sent.Count(m => m.Channel == NotificationChannel.WhatsApp),
+            [UsageMeters.StorageGb] = Math.Round(bytes / (decimal)(1L << 30), 2, MidpointRounding.AwayFromZero),
+        };
+    }
+}

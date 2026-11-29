@@ -5,6 +5,18 @@ export type PlanView = {
   id: string; code: string; name: string; description?: string; currency: string; monthlyBaseFee: number; includedEmployees: number; pricePerAdditionalEmployee: number
   maxEmployees?: number | null; maxLegalEntities?: number | null; maxUsers?: number | null; features: string[]; isPublic: boolean; isActive: boolean; sortOrder: number
   quarterlyDiscountPercent?: number | null; annualDiscountPercent?: number | null
+  usagePrices?: UsagePrice[]
+}
+
+export type UsagePrice = { meter: string; label?: string; included: number; unitSize: number; pricePerUnit: number }
+export const usageMeters: Record<string, string> = { api_calls: 'Public API calls', sms: 'SMS messages', whatsapp: 'WhatsApp messages', storage_gb: 'File storage (GB)' }
+
+/** "Public API calls: 100,000 a month included, then KES 50 per 1,000", one per priced meter; '' when usage isn't charged. */
+export function usageLine(p: PlanView) {
+  const money = (v: number) => new Intl.NumberFormat('en-KE', { style: 'currency', currency: p.currency, maximumFractionDigits: 2 }).format(v)
+  const n = (v: number) => new Intl.NumberFormat('en-KE').format(v)
+  return (p.usagePrices ?? []).filter(u => u.pricePerUnit > 0).map(u =>
+    `${usageMeters[u.meter] ?? u.label ?? u.meter}: ${n(u.included)} a month included, then ${money(u.pricePerUnit)} ${u.unitSize === 1 ? 'each' : `per ${n(u.unitSize)}`}`).join(' · ')
 }
 
 export type BillingStatus = {

@@ -70,6 +70,8 @@ public class Plan : Entity
     /// </summary>
     public int? MaxUsers { get; set; }
     public List<string> Features { get; set; } = [];
+    /// <summary>Prices for metered usage above a monthly allowance, invoiced monthly in arrears. Empty: usage isn't charged.</summary>
+    public List<UsagePrice> UsagePrices { get; set; } = [];
     /// <summary>Percentage off the base fee for a quarter paid up front (0 offers quarterly with no discount). Null: not offered.</summary>
     public decimal? QuarterlyDiscountPercent { get; set; }
     /// <summary>Percentage off the base fee for a year paid up front. Null: not offered.</summary>

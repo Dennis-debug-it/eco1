@@ -35,4 +35,29 @@ public class InvoiceCalculatorTests
         var (_, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, 1, 0.16m, Start, End);
         Assert.Equal(7_633.33m, subtotal); Assert.Equal(1_221.33m, vat); Assert.Equal(8_854.66m, total);
     }
+
+    [Fact]
+    public void Usage_above_the_allowance_is_charged_in_whole_units()
+    {
+        var plan = new Plan
+        {
+            Code = "metered", Name = "Metered", MonthlyBaseFee = 1_000m, IncludedEmployees = 10,
+            UsagePrices =
+            [
+                new() { Meter = UsageMeters.ApiCalls, Included = 100_000, UnitSize = 1_000, PricePerUnit = 50m },
+                new() { Meter = UsageMeters.Sms, Included = 500, UnitSize = 1, PricePerUnit = 1.5m },
+                new() { Meter = UsageMeters.StorageGb, Included = 5, UnitSize = 1, PricePerUnit = 100m },
+            ],
+        };
+        var usage = new Dictionary<string, decimal> { [UsageMeters.ApiCalls] = 102_001, [UsageMeters.Sms] = 480, [UsageMeters.StorageGb] = 5.2m };
+        var (lines, subtotal, _, _) = InvoiceCalculator.Calculate(plan, 3, 0.16m, Start, End, usage: usage);
+
+        Assert.Equal(3, lines.Count); // base fee, API calls, storage; SMS stayed within its allowance
+        var api = lines.Single(l => l.Description.StartsWith("Public API calls"));
+        Assert.Equal((3m, 150m), (api.Quantity, api.Amount)); // 2,001 above: three blocks of 1,000
+        Assert.Equal(100m, lines.Single(l => l.Description.StartsWith("File storage")).Amount); // 0.2 GB above counts as 1
+        Assert.Equal(1_250m, subtotal);
+        // No usage figures (an estimate before any usage): no usage lines.
+        Assert.Single(InvoiceCalculator.Calculate(plan, 3, 0.16m, Start, End).Lines);
+    }
 }

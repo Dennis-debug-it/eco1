@@ -21,6 +21,7 @@ public static class BillingEndpoints
     public static object PlanView(Plan p) => new
     {
         p.Id, p.Code, p.Name, p.Description, p.Currency, p.MonthlyBaseFee, p.IncludedEmployees, p.PricePerAdditionalEmployee, p.MaxEmployees, p.MaxLegalEntities, p.MaxUsers, p.QuarterlyDiscountPercent, p.AnnualDiscountPercent, p.Features, p.IsPublic, p.IsActive, p.SortOrder,
+        usagePrices = p.UsagePrices.Select(u => new { u.Meter, label = UsageMeters.Labels.GetValueOrDefault(u.Meter, u.Meter), u.Included, u.UnitSize, u.PricePerUnit }),
     };
 
     public static void MapBilling(this RouteGroupBuilder api)

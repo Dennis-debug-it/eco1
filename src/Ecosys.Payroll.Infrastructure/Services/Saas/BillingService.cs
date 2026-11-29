@@ -236,7 +236,8 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     {
         var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && SubscriptionService.CountedStatuses.Contains(e.Status), ct);
         var vatRate = settings.VatRateOn(issuedOn); // the rate in force when the invoice is issued
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee);
+        var usage = plan.UsagePrices.Count > 0 ? await UsageMeasure.ForPeriodAsync(db, sub.TenantId, start, end, ct) : null;
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee, usage);
         if (!includeBaseFee && lines.Count == 0) return false; // a prepaid month with nobody above the included employees
         var inv = new SubscriptionInvoice
         {

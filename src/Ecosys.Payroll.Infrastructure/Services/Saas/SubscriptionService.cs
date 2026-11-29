@@ -28,7 +28,8 @@ public static class InvoiceCalculator
     /// One month in arrears. <paramref name="includeBaseFee"/> is false for a month inside a prepaid quarterly or annual
     /// term, whose base fee was invoiced up front: only employees above the included number are charged.
     /// </summary>
-    public static (List<InvoiceLine> Lines, decimal Subtotal, decimal Vat, decimal Total) Calculate(Plan plan, int headcount, decimal vatRate, DateOnly periodStart, DateOnly periodEnd, bool includeBaseFee = true)
+    public static (List<InvoiceLine> Lines, decimal Subtotal, decimal Vat, decimal Total) Calculate(Plan plan, int headcount, decimal vatRate, DateOnly periodStart, DateOnly periodEnd, bool includeBaseFee = true,
+        IReadOnlyDictionary<string, decimal>? usage = null)
     {
         var r = RoundingRule.Default;
         var lines = new List<InvoiceLine>();
@@ -37,9 +38,29 @@ public static class InvoiceCalculator
         var extra = Math.Max(0, headcount - plan.IncludedEmployees);
         if (extra > 0)
             lines.Add(new InvoiceLine { Description = $"Additional employees ({headcount} on the books)", Quantity = extra, UnitPrice = plan.PricePerAdditionalEmployee, Amount = r.Apply(extra * plan.PricePerAdditionalEmployee) });
+        if (usage is not null) lines.AddRange(UsageLines(plan, usage));
         var subtotal = lines.Sum(l => l.Amount);
         var vat = r.Apply(subtotal * vatRate);
         return (lines, subtotal, vat, subtotal + vat);
+    }
+
+    /// <summary>Usage above each allowance, in whole units (a part unit counts as one). Nothing for usage within the allowance.</summary>
+    public static IEnumerable<InvoiceLine> UsageLines(Plan plan, IReadOnlyDictionary<string, decimal> usage)
+    {
+        var r = RoundingRule.Default;
+        foreach (var price in plan.UsagePrices.Where(p => p.PricePerUnit > 0 && p.UnitSize > 0))
+        {
+            var used = usage.GetValueOrDefault(price.Meter);
+            var units = Math.Ceiling(Math.Max(0, used - price.Included) / price.UnitSize);
+            if (units <= 0) continue;
+            var label = UsageMeters.Labels.GetValueOrDefault(price.Meter, price.Meter);
+            var per = price.UnitSize == 1 ? "each" : $"per {price.UnitSize:#,0.##}";
+            yield return new InvoiceLine
+            {
+                Description = $"{label}: {used:#,0.##} used, {price.Included:#,0.##} included; charged {per} above that",
+                Quantity = units, UnitPrice = price.PricePerUnit, Amount = r.Apply(units * price.PricePerUnit),
+            };
+        }
     }
 
     /// <summary>
@@ -299,7 +320,13 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         var headcount = await HeadcountAsync(ct);
         var vatRate = settings.VatRateOn(end.AddDays(1));
         var prepaid = sub.Interval != BillingInterval.Monthly && sub.TermStart <= start && end <= sub.TermEnd;
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee: !prepaid);
+        // Usage so far this period, against each allowance: the invoice counts the whole period when it ends.
+        var usage = plan.UsagePrices.Count > 0 ? await UsageMeasure.ForPeriodAsync(db, sub.TenantId, start, end, ct) : null;
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end, includeBaseFee: !prepaid, usage);
+        var usageSoFar = usage is null ? null : plan.UsagePrices.Select(p => new
+        {
+            p.Meter, label = UsageMeters.Labels.GetValueOrDefault(p.Meter, p.Meter), used = usage.GetValueOrDefault(p.Meter), p.Included, p.UnitSize, p.PricePerUnit,
+        }).ToList();
         // The next up-front invoice for quarterly and annual billing: at the end of the current term, or when the trial ends.
         object? nextTerm = null;
         var interval = sub.NextInterval ?? sub.Interval;
@@ -310,7 +337,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
             var t = InvoiceCalculator.Term(plan, interval, settings.VatRateOn(termStart), termStart, termEnd);
             nextTerm = new { interval = interval.ToString(), termStart, termEnd, t.Lines, t.Subtotal, t.Vat, t.Total };
         }
-        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate, vat, total, currency = plan.Currency, prepaid, nextTerm };
+        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate, vat, total, currency = plan.Currency, prepaid, nextTerm, usage = usageSoFar };
     }
 
 }

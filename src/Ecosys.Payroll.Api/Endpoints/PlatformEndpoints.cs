@@ -22,7 +22,9 @@ public sealed record ReasonBody(string Reason);
 public sealed record RecordPaymentBody(decimal Amount, BillingPaymentMethod Method, string Reference, DateTimeOffset? ReceivedAt, string? Notes);
 public sealed record PlanBody(string Code, string Name, string? Description, decimal MonthlyBaseFee, int IncludedEmployees, decimal PricePerAdditionalEmployee,
     int? MaxEmployees, int? MaxLegalEntities, List<string>? Features, bool IsPublic, bool IsActive, int SortOrder, string? Currency, int? MaxUsers = null,
-    decimal? QuarterlyDiscountPercent = null, decimal? AnnualDiscountPercent = null);
+    decimal? QuarterlyDiscountPercent = null, decimal? AnnualDiscountPercent = null, List<UsagePriceBody>? UsagePrices = null);
+/// <summary>Null <see cref="PlanBody.UsagePrices"/> keeps a plan's usage prices; an empty list removes them.</summary>
+public sealed record UsagePriceBody(string Meter, decimal Included, decimal UnitSize, decimal PricePerUnit);
 
 /// <summary>
 /// The operator console: customers, subscriptions, invoices, payments and the price list. Operators only (see
@@ -365,11 +367,20 @@ public static partial class PlatformEndpoints
         if (b.MaxEmployees is < 1 || b.MaxLegalEntities is < 1 || b.MaxUsers is < 1) throw new DomainException("Limits must be at least 1, or empty for no limit.", "VALIDATION");
         if (b.QuarterlyDiscountPercent is < 0 or > 50 || b.AnnualDiscountPercent is < 0 or > 50) throw new DomainException("Discounts are 0 to 50%, or empty when the plan isn't offered that way.", "VALIDATION");
         if (b.MaxEmployees is { } max && max < b.IncludedEmployees) throw new DomainException("The employee limit cannot be lower than the included employees.", "VALIDATION");
+        foreach (var u in b.UsagePrices ?? [])
+        {
+            if (!UsageMeters.Labels.ContainsKey(u.Meter)) throw new DomainException($"Unknown usage meter '{u.Meter}'. Use one of: {string.Join(", ", UsageMeters.All)}.", "VALIDATION");
+            if (u.Included < 0 || u.PricePerUnit < 0) throw new DomainException("Usage allowances and prices cannot be negative.", "VALIDATION");
+            if (u.UnitSize <= 0) throw new DomainException("Charge usage per 1 or more (e.g. per 1,000 API calls).", "VALIDATION");
+        }
+        if ((b.UsagePrices ?? []).GroupBy(u => u.Meter).Any(g => g.Count() > 1)) throw new DomainException("Price each kind of usage once.", "VALIDATION");
         var unknown = (b.Features ?? []).Except(PlanFeatures.All).ToList();
         if (unknown.Count > 0) throw new DomainException($"Unknown features: {string.Join(", ", unknown)}.", "VALIDATION");
         p.Name = b.Name.Trim(); p.Description = b.Description?.Trim(); p.MonthlyBaseFee = b.MonthlyBaseFee; p.IncludedEmployees = b.IncludedEmployees;
         p.PricePerAdditionalEmployee = b.PricePerAdditionalEmployee; p.MaxEmployees = b.MaxEmployees; p.MaxLegalEntities = b.MaxLegalEntities; p.MaxUsers = b.MaxUsers;
         p.QuarterlyDiscountPercent = b.QuarterlyDiscountPercent; p.AnnualDiscountPercent = b.AnnualDiscountPercent;
+        if (b.UsagePrices is not null)
+            p.UsagePrices = b.UsagePrices.Select(u => new UsagePrice { Meter = u.Meter, Included = u.Included, UnitSize = u.UnitSize, PricePerUnit = u.PricePerUnit }).ToList();
         p.Features = (b.Features ?? []).Distinct().ToList(); p.IsPublic = b.IsPublic; p.IsActive = b.IsActive; p.SortOrder = b.SortOrder;
         if (!string.IsNullOrWhiteSpace(b.Currency)) p.Currency = b.Currency.Trim().ToUpperInvariant();
     }

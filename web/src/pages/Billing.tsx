@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../lib/api'
-import { featureLabel, intervalExplainer, intervalLabel, intervalsOf, limitsLine, priceLine, termLine, type Interval, type PlanView } from '../lib/billing'
+import { featureLabel, intervalExplainer, intervalLabel, intervalsOf, limitsLine, priceLine, termLine, usageLine, usageMeters, type Interval, type PlanView } from '../lib/billing'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog } from '../components/ui'
 
 type Line = { description: string; quantity: number; unitPrice: number; amount: number }
@@ -9,7 +9,7 @@ type Invoice = { id: string; number: string; periodStart: string; periodEnd: str
 type Billing = {
   subscription: { id: string; status: string; trialEndsOn?: string; activatedAt?: string; currentPeriodStart?: string; currentPeriodEnd?: string; cancelAtPeriodEnd: boolean; cancelledAt?: string; suspendedAt?: string; suspensionReason?: string; billingName?: string; billingEmail?: string; billingTaxPin?: string; billingAddress?: string; readOnly: boolean; interval: Interval; nextInterval?: Interval | null; termStart?: string; termEnd?: string; paidThrough?: string }
   plan: PlanView
-  estimate?: { periodStart: string; periodEnd: string; invoiceOn: string; headcount: number; lines: Line[]; subtotal: number; vatRate: number; vat: number; total: number; currency: string; prepaid?: boolean; nextTerm?: { interval: Interval; termStart: string; termEnd: string; total: number } | null } | null
+  estimate?: { periodStart: string; periodEnd: string; invoiceOn: string; headcount: number; lines: Line[]; subtotal: number; vatRate: number; vat: number; total: number; currency: string; prepaid?: boolean; nextTerm?: { interval: Interval; termStart: string; termEnd: string; total: number } | null; usage?: { meter: string; label: string; used: number; included: number; unitSize: number; pricePerUnit: number }[] | null } | null
   usage: { employees: number; legalEntities: number }
   invoices: Invoice[]
   payments: { id: string; invoiceId: string; amount: number; method: string; reference: string; receivedAt: string }[]
@@ -92,6 +92,17 @@ export default function BillingPage() {
             <tr><td className="muted">VAT {(b.estimate.vatRate * 100).toFixed(0)}%</td><td className="num">{fmt.num(b.estimate.vat)}</td></tr>
             <tr><td><b>Total</b></td><td className="num"><b>{fmt.money(b.estimate.total, b.estimate.currency)}</b></td></tr>
           </tbody></table>
+          {!!b.estimate.usage?.length && <>
+            <h3>Usage so far this period</h3>
+            <div className="table-wrap"><table>
+              <thead><tr><th>Usage</th><th className="num">Used</th><th className="num">Included</th><th className="num">Above</th></tr></thead>
+              <tbody>{b.estimate.usage.map(u => <tr key={u.meter}>
+                <td>{usageMeters[u.meter] ?? u.label}</td><td className="num">{fmt.int(u.used)}</td><td className="num">{fmt.int(u.included)}</td>
+                <td className="num">{u.used > u.included ? <Badge status="Warning">{fmt.int(u.used - u.included)}</Badge> : '—'}</td>
+              </tr>)}</tbody>
+            </table></div>
+            <p className="small muted">Usage above the allowance is charged on the invoice at the end of the period, in whole units. Messages Ecosys sends you about billing and support are never counted.</p>
+          </>}
           {b.estimate.prepaid && <p className="small muted">The base fee for this month was paid up front with your {s.interval.toLowerCase()} invoice{b.estimate.lines.length ? '' : ', so nothing is due unless you go above the included employees'}.</p>}
           {b.estimate.nextTerm && <p className="small">Next up-front invoice: {fmt.money(b.estimate.nextTerm.total, b.estimate.currency)} for {fmt.date(b.estimate.nextTerm.termStart)} – {fmt.date(b.estimate.nextTerm.termEnd)}, issued {fmt.date(b.estimate.nextTerm.termStart)}.</p>}
         </div>}
@@ -106,6 +117,7 @@ export default function BillingPage() {
               <b>{p.name}</b> {p.id === b.plan.id && <Badge status="Active">Current</Badge>}
               <div className="small" style={{ marginTop: 4 }}>{priceLine(p)} + VAT</div>
               <div className="small muted">{limitsLine(p)}</div>
+              {usageLine(p) && <div className="small muted">{usageLine(p)}</div>}
               {termLine(p) && <div className="small muted">{termLine(p)}</div>}
               {p.features.length > 0 && <div className="small muted">Includes {p.features.map(f => featureLabel[f] ?? f).join(', ')}</div>}
               {p.description && <p className="small muted" style={{ margin: '6px 0' }}>{p.description}</p>}
