@@ -19,12 +19,20 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
     private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(15);
     private readonly SaasOptions _baseline = SaasOptions.From(config);
     private readonly object _gate = new();
-    private (PlatformSettings? Row, DateTimeOffset At)? _cache;
+    private (PlatformSettings? Row, IReadOnlyList<Domain.Billing.VatRateVersion> Vat, DateTimeOffset At)? _cache;
 
     /// <summary>The server configuration alone, before console changes.</summary>
     public SaasOptions Baseline => _baseline;
 
-    public SaasOptions Current() => Apply(_baseline, Row(), config);
+    public SaasOptions Current() => Apply(_baseline, Row(), config) with { VatRate = VatRateOn(Domain.Common.BusinessClock.Today()) };
+
+    /// <summary>The VAT rate in force on <paramref name="day"/>: the latest version starting on or before it, else the configuration's.</summary>
+    public decimal VatRateOn(DateOnly day)
+    {
+        Row();
+        var versions = _cache?.Vat ?? [];
+        return versions.Where(v => v.EffectiveFrom <= day).OrderByDescending(v => v.EffectiveFrom).Select(v => (decimal?)v.Rate).FirstOrDefault() ?? _baseline.VatRate;
+    }
 
     public MaintenanceState Maintenance()
     {
@@ -64,18 +72,20 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
     {
         lock (_gate) if (_cache is { } c && DateTimeOffset.UtcNow - c.At < Ttl) return c.Row;
         PlatformSettings? row = null;
+        IReadOnlyList<Domain.Billing.VatRateVersion> vat = [];
         try
         {
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
             row = db.PlatformSettings.AsNoTracking().FirstOrDefault(s => s.Id == PlatformSettings.SingletonId);
+            vat = db.VatRateVersions.AsNoTracking().ToList();
         }
         catch (Exception ex)
         {
             // Never let a settings read take the service down (e.g. before migrations have run): fall back to the configuration.
             log.LogWarning(ex, "Could not read platform settings; using the server configuration.");
         }
-        lock (_gate) _cache = (row, DateTimeOffset.UtcNow);
+        lock (_gate) _cache = (row, vat, DateTimeOffset.UtcNow);
         return row;
     }
 }

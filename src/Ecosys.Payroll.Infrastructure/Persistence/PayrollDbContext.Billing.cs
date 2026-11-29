@@ -13,6 +13,7 @@ public partial class PayrollDbContext
     public DbSet<SubscriptionPayment> SubscriptionPayments => Set<SubscriptionPayment>();
     public DbSet<TenantFeatureOverride> TenantFeatureOverrides => Set<TenantFeatureOverride>();
     public DbSet<Domain.Organisation.PlatformSettings> PlatformSettings => Set<Domain.Organisation.PlatformSettings>();
+    public DbSet<VatRateVersion> VatRateVersions => Set<VatRateVersion>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
@@ -42,6 +43,12 @@ public partial class PayrollDbContext
             e.Ignore(x => x.Balance);
         });
         TenantEntity<TenantFeatureOverride>(b, e => e.HasIndex(x => new { x.TenantId, x.Feature }).IsUnique());
+        b.Entity<VatRateVersion>(e =>
+        {
+            e.HasIndex(x => x.EffectiveFrom).IsUnique().HasFilter("is_deleted = false"); // a withdrawn rate frees its date
+            e.Property(x => x.Rate).HasPrecision(6, 4);
+            e.HasQueryFilter(x => !x.IsDeleted);
+        });
         // Platform-level, one row: not a tenant's record.
         b.Entity<Domain.Organisation.PlatformSettings>(e =>
         {

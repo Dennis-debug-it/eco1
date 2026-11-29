@@ -19,7 +19,7 @@ public sealed record BillingCycleResult(int TrialsConverted, int TrialsExpired, 
 /// arrears, dunning), payments and operator actions. Runs with the tenant filter off, so every method either
 /// belongs to the platform operator (checked by the caller) or to a background job.
 /// </summary>
-public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, SaasOptions options, IConfiguration config)
+public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, SaasOptions options, IConfiguration config, PlatformSettingsService settings)
 {
     private readonly SaasOptions _options = options;
     private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
@@ -136,12 +136,13 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
     private async Task IssueInvoiceAsync(Subscription sub, Plan plan, DateOnly start, DateOnly end, DateOnly issuedOn, CancellationToken ct)
     {
         var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && SubscriptionService.CountedStatuses.Contains(e.Status), ct);
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, _options.VatRate, start, end);
+        var vatRate = settings.VatRateOn(issuedOn); // the rate in force when the invoice is issued
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end);
         var inv = new SubscriptionInvoice
         {
             TenantId = sub.TenantId, SubscriptionId = sub.Id, Number = await db.NextInvoiceNumberAsync(ct), PlanCode = plan.Code, PlanName = plan.Name,
             PeriodStart = start, PeriodEnd = end, IssuedOn = issuedOn, DueOn = issuedOn.AddDays(_options.InvoiceDueDays), Currency = plan.Currency,
-            Lines = lines, BillableEmployees = headcount, Subtotal = subtotal, VatRate = _options.VatRate, Vat = vat, Total = total,
+            Lines = lines, BillableEmployees = headcount, Subtotal = subtotal, VatRate = vatRate, Vat = vat, Total = total,
             BillingName = sub.BillingName, BillingTaxPin = sub.BillingTaxPin,
         };
         if (total == 0) { inv.Status = InvoiceStatus.Paid; inv.PaidAt = DateTimeOffset.UtcNow; }

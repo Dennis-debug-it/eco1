@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Ecosys.Payroll.Domain.Identity;
+using Microsoft.EntityFrameworkCore;
 
 namespace Ecosys.Payroll.Tests.Integration;
 
@@ -29,5 +30,33 @@ public partial class SaasTests
         Assert.DoesNotContain((await customer.GetJson($"{B}/organisation/banks")).AsArray(), b => b!["code"].Str() == "9876");
         Assert.Contains((await admin.GetJson($"{P}/banks"))["retired"]!.AsArray(), b => b!["code"].Str() == "9876");
         await admin.PostJson($"{P}/banks", new { code = "9876", name = "Shared Test Bank" }); // re-adding reinstates it
+    }
+
+    [Fact]
+    public async Task Vat_changes_are_dated_and_invoices_use_the_rate_on_their_issue_date()
+    {
+        var admin = await OperatorAsync();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(3));
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{P}/vat", new { rate = 0.18m, effectiveFrom = today, reason = "Too soon" }, PayrollApiFixture.Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{P}/vat", new { rate = 16m, effectiveFrom = today.AddDays(30), reason = "Percent, not fraction" }, PayrollApiFixture.Json)).StatusCode);
+
+        var (customer, _, tenantId) = await SignUpAsync("Vat Change Ltd");
+        var scheduled = await admin.PostJson($"{P}/vat", new { rate = 0.18m, effectiveFrom = today.AddDays(30), reason = "Finance Act 2027" });
+        try
+        {
+            Assert.Equal(0.16m, (await admin.GetJson($"{P}/vat"))["current"]!.GetValue<decimal>()); // not yet in force
+            await ConvertToPaidAsync(customer, tenantId);
+            var periodEnd = (await SubscriptionAsync(tenantId)).CurrentPeriodEnd!.Value;
+            Assert.True(periodEnd.AddDays(1) > today.AddDays(30));
+            await RunBillingAsync(periodEnd.AddDays(1), tenantId);
+            var inv = await app.WithDbAsync(tenantId, db => db.SubscriptionInvoices.FirstAsync());
+            Assert.Equal(0.18m, inv.VatRate);
+            Assert.Equal(Math.Round(inv.Subtotal * 0.18m, 2), inv.Vat);
+        }
+        finally
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"{P}/vat/{scheduled["id"].Id()}")).StatusCode);
+        }
+        Assert.Contains("platform.vat.scheduled", await app.WithDbAsync(null, db => db.PayrollAuditLogs.Select(a => a.Action).ToListAsync()));
     }
 }

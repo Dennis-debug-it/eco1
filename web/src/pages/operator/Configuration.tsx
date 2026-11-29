@@ -32,7 +32,7 @@ export default function ConfigurationPage() {
             <p className="small muted" style={{ marginTop: 0 }}>Changed in the server configuration by whoever runs the deployment, not here.</p>
             <dl className="kv">
               <dt>SaaS mode</dt><dd>{q.data.saasEnabled ? 'On: sign-ups, plans and billing' : 'Off: licensed single-customer install'}</dd>
-              <dt>VAT on invoices</dt><dd>{(q.data.fixedSettings.vatRate * 100).toFixed(0)}%</dd>
+              <dt>VAT on invoices</dt><dd>{(q.data.fixedSettings.vatRate * 100).toFixed(0)}% by default; dated changes under Reference data</dd>
               <dt>Sign-in</dt><dd>{q.data.fixedSettings.authMode === 'Ecosys' ? 'Shared Ecosys identity service' : 'Built-in passwords and authenticator apps'}</dd>
               <dt>Customer portal</dt><dd className="mono small">{q.data.fixedSettings.portalUrl ?? '—'}</dd>
               <dt>Webhooks</dt><dd>{q.data.fixedSettings.webhooksEnabled ? 'Sending' : 'Switched off'}</dd>

@@ -44,7 +44,7 @@ public static class InvoiceCalculator
 /// The caller's own subscription: entitlement checks used by the API, and the customer's billing actions
 /// (activate, change plan, cancel). Cross-tenant work (billing runs, payments, operator actions) is in <see cref="BillingService"/>.
 /// </summary>
-public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tenant, AuditService audit, SaasOptions options)
+public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tenant, AuditService audit, SaasOptions options, PlatformSettingsService settings)
 {
     private readonly SaasOptions _options = options;
 
@@ -226,8 +226,9 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         var start = sub.CurrentPeriodStart ?? sub.TrialEndsOn?.AddDays(1) ?? BusinessClock.Today();
         var end = sub.CurrentPeriodEnd ?? start.AddMonths(1).AddDays(-1);
         var headcount = await HeadcountAsync(ct);
-        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, _options.VatRate, start, end);
-        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate = _options.VatRate, vat, total, currency = plan.Currency };
+        var vatRate = settings.VatRateOn(end.AddDays(1));
+        var (lines, subtotal, vat, total) = InvoiceCalculator.Calculate(plan, headcount, vatRate, start, end);
+        return new { periodStart = start, periodEnd = end, invoiceOn = end.AddDays(1), headcount, lines, subtotal, vatRate, vat, total, currency = plan.Currency };
     }
 
 }

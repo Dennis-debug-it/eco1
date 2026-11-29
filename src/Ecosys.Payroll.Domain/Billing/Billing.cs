@@ -136,6 +136,19 @@ public class Subscription : TenantEntity
     public bool InTrialStage => TrialEndsOn is not null && CurrentPeriodStart is null;
 }
 
+/// <summary>
+/// The VAT rate charged on subscription invoices from <see cref="EffectiveFrom"/> until the next version starts. A change
+/// is a new version dated in the future; a version already in force is never edited, so issued invoices always match.
+/// Without any version, the server configuration's rate applies.
+/// </summary>
+public class VatRateVersion : Entity
+{
+    public decimal Rate { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public required string Reason { get; set; }
+    public string? SetByName { get; set; }
+}
+
 public enum InvoiceStatus { Open, Paid, Void }
 
 public sealed class InvoiceLine
