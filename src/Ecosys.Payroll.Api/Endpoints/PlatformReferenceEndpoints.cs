@@ -1,6 +1,8 @@
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Billing;
 using Ecosys.Payroll.Domain.Common;
+using Ecosys.Payroll.Domain.Compliance;
+using Ecosys.Payroll.Engine.Rules;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
 using Ecosys.Payroll.Domain.Identity;
@@ -61,6 +63,45 @@ public static partial class PlatformEndpoints
             db.IgnoreTenantFilter = false;
             return Results.Ok(await banks.ImportBranchesAsync(b.Csv, platform: true, ct));
         }).Need(PlatformPermissions.ConfigManage);
+
+        // Platform-wide statutory rules: what every organisation's payroll uses unless it has approved its own version.
+        // A change is a new dated version, drafted by one administrator and approved by another.
+        g.MapGet("/statutory-rules", async (string? jurisdiction, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
+        {
+            db.IgnoreTenantFilter = false;
+            var rows = (await rules.ListAsync(jurisdiction, null, ct)).Where(r => r.TenantId == null).ToList();
+            var people = rows.SelectMany(r => new[] { r.CreatedBy, r.ApprovedBy }).Where(x => x is not null).Distinct().ToList();
+            var names = await db.Users.IgnoreQueryFilters().Where(u => people.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
+            // Organisations running their own approved version of a code, so the operator knows who a change won't reach.
+            var own = await db.StatutoryRuleVersions.IgnoreQueryFilters().Where(r => r.TenantId != null && !r.IsDeleted && r.ApprovalStatus == RuleApprovalStatus.Approved)
+                .GroupBy(r => r.RuleCode).Select(x => new { code = x.Key, organisations = x.Select(r => r.TenantId).Distinct().Count() }).ToDictionaryAsync(x => x.code, x => x.organisations, ct);
+            return Results.Ok(rows.Select(r => new
+            {
+                version = r, draftedBy = r.CreatedBy is { } c ? names.GetValueOrDefault(c) ?? "Seeded rule set" : "Seeded rule set",
+                approvedByName = r.ApprovedBy is { } a ? names.GetValueOrDefault(a) : null, organisationsWithOwnVersion = own.GetValueOrDefault(r.RuleCode),
+            }));
+        }).Need(PlatformPermissions.StatutoryManage);
+
+        g.MapPost("/statutory-rules", async (StatutoryRuleVersionRecord body, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
+        {
+            db.IgnoreTenantFilter = false;
+            return Results.Ok(await rules.CreateDraftAsync(body, ct, platform: true));
+        }).Need(PlatformPermissions.StatutoryManage);
+        g.MapPost("/statutory-rules/{id:guid}/submit", async (Guid id, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
+        {
+            db.IgnoreTenantFilter = false;
+            return Results.Ok(await rules.SubmitAsync(id, ct));
+        }).Need(PlatformPermissions.StatutoryManage);
+        g.MapPost("/statutory-rules/{id:guid}/approve", async (Guid id, RuleDecision? d, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
+        {
+            db.IgnoreTenantFilter = false;
+            return Results.Ok(await rules.ApproveAsync(id, d?.Note, ct));
+        }).Need(PlatformPermissions.StatutoryApprove);
+        g.MapPost("/statutory-rules/{id:guid}/reject", async (Guid id, RuleDecision d, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
+        {
+            db.IgnoreTenantFilter = false;
+            return Results.Ok(await rules.RejectAsync(id, d.Note ?? "Rejected", ct));
+        }).Need(PlatformPermissions.StatutoryApprove);
 
         // VAT on subscription invoices, as dated versions. Only future changes can be made or withdrawn.
         g.MapGet("/vat", async (PayrollDbContext db, PlatformSettingsService settings, CancellationToken ct) =>

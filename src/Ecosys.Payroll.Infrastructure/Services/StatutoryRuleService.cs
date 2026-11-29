@@ -30,19 +30,24 @@ public sealed class StatutoryRuleService(PayrollDbContext db, ITenantContext ten
     public Task<List<StatutoryRuleVersionRecord>> ListAsync(string? jurisdiction, string? ruleCode, CancellationToken ct = default)
     {
         var q = db.StatutoryRuleVersions.AsNoTracking();
+        // Organisations see platform versions once approved; drafts in progress are the operator's business.
+        if (!tenant.Has(PlatformPermissions.StatutoryManage)) q = q.Where(r => r.TenantId != null || r.ApprovalStatus == RuleApprovalStatus.Approved);
         if (jurisdiction is not null) q = q.Where(r => r.Jurisdiction == jurisdiction);
         if (ruleCode is not null) q = q.Where(r => r.RuleCode == ruleCode);
         return q.OrderBy(r => r.Jurisdiction).ThenBy(r => r.RuleCode).ThenBy(r => r.Version).ToListAsync(ct);
     }
 
-    /// <summary>Creates a new draft version of a rule for this tenant. Platform versions are seeded, not edited here.</summary>
-    public async Task<StatutoryRuleVersionRecord> CreateDraftAsync(StatutoryRuleVersionRecord draft, CancellationToken ct = default)
+    /// <summary>
+    /// Creates a new draft version of a rule: the tenant's own, or with <paramref name="platform"/> a platform-wide version
+    /// every organisation uses (operators with <see cref="PlatformPermissions.StatutoryManage"/>). Approved versions never change.
+    /// </summary>
+    public async Task<StatutoryRuleVersionRecord> CreateDraftAsync(StatutoryRuleVersionRecord draft, CancellationToken ct = default, bool platform = false)
     {
-        tenant.Require(Permissions.StatutoryManage);
+        tenant.Require(platform ? PlatformPermissions.StatutoryManage : Permissions.StatutoryManage);
         ValidateDraft(draft);
-        var tenantId = tenant.RequireTenant();
+        Guid? tenantId = platform ? null : tenant.RequireTenant();
         var latest = await db.StatutoryRuleVersions
-            .Where(r => r.Jurisdiction == draft.Jurisdiction && r.RuleCode == draft.RuleCode)
+            .Where(r => r.Jurisdiction == draft.Jurisdiction && r.RuleCode == draft.RuleCode && (!platform || r.TenantId == null))
             .MaxAsync(r => (int?)r.Version, ct) ?? 0;
 
         draft.Id = Guid.NewGuid();
@@ -52,15 +57,14 @@ public sealed class StatutoryRuleService(PayrollDbContext db, ITenantContext ten
         draft.ApprovedAt = null;
         draft.ApprovedBy = null;
         db.StatutoryRuleVersions.Add(draft);
-        audit.Record("statutory.rule.drafted", nameof(StatutoryRuleVersionRecord), draft.Id, new { draft.RuleCode, draft.Version, draft.EffectiveFrom });
+        audit.Record("statutory.rule.drafted", nameof(StatutoryRuleVersionRecord), draft.Id, new { draft.RuleCode, draft.Version, draft.EffectiveFrom, platform });
         await db.SaveChangesAsync(ct);
         return draft;
     }
 
     public async Task<StatutoryRuleVersionRecord> SubmitAsync(Guid id, CancellationToken ct = default)
     {
-        tenant.Require(Permissions.StatutoryManage);
-        var r = await GetOwnedAsync(id, ct);
+        var r = await GetOwnedAsync(id, approve: false, ct);
         if (r.ApprovalStatus != RuleApprovalStatus.Draft) throw new InvalidStateException("Only draft rule versions can be submitted.");
         r.ApprovalStatus = RuleApprovalStatus.PendingApproval;
         audit.Record("statutory.rule.submitted", nameof(StatutoryRuleVersionRecord), r.Id);
@@ -75,8 +79,7 @@ public sealed class StatutoryRuleService(PayrollDbContext db, ITenantContext ten
     /// </summary>
     public async Task<StatutoryRuleVersionRecord> ApproveAsync(Guid id, string? note, CancellationToken ct = default)
     {
-        tenant.Require(Permissions.StatutoryApprove);
-        var r = await GetOwnedAsync(id, ct);
+        var r = await GetOwnedAsync(id, approve: true, ct);
         if (r.ApprovalStatus != RuleApprovalStatus.PendingApproval) throw new InvalidStateException("Rule version is not pending approval.");
         if (r.CreatedBy == tenant.UserId && !tenant.IsSystem)
             throw new ForbiddenException("The author of a statutory rule version cannot approve it.");
@@ -113,8 +116,7 @@ public sealed class StatutoryRuleService(PayrollDbContext db, ITenantContext ten
 
     public async Task<StatutoryRuleVersionRecord> RejectAsync(Guid id, string reason, CancellationToken ct = default)
     {
-        tenant.Require(Permissions.StatutoryApprove);
-        var r = await GetOwnedAsync(id, ct);
+        var r = await GetOwnedAsync(id, approve: true, ct);
         if (r.ApprovalStatus != RuleApprovalStatus.PendingApproval) throw new InvalidStateException("Rule version is not pending approval.");
         r.ApprovalStatus = RuleApprovalStatus.Rejected;
         r.ApprovalNote = reason;
@@ -123,11 +125,19 @@ public sealed class StatutoryRuleService(PayrollDbContext db, ITenantContext ten
         return r;
     }
 
-    private async Task<StatutoryRuleVersionRecord> GetOwnedAsync(Guid id, CancellationToken ct)
+    /// <summary>
+    /// The version, if the caller may act on it: a tenant's own with the tenant permission, a platform-wide one only with the
+    /// platform permission (operators), never the other way round.
+    /// </summary>
+    private async Task<StatutoryRuleVersionRecord> GetOwnedAsync(Guid id, bool approve, CancellationToken ct)
     {
         var r = await db.StatutoryRuleVersions.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("StatutoryRuleVersion", id);
-        if (r.TenantId is null && !tenant.IsSystem)
-            throw new ForbiddenException("Platform statutory rules come from the seeded rule set and cannot be changed here.");
+        if (r.TenantId is null)
+        {
+            if (!tenant.Has(approve ? PlatformPermissions.StatutoryApprove : PlatformPermissions.StatutoryManage))
+                throw new ForbiddenException("Platform statutory rules are changed by platform administrators, in the operator console.");
+        }
+        else tenant.Require(approve ? Permissions.StatutoryApprove : Permissions.StatutoryManage);
         return r;
     }
 

@@ -66,5 +66,5 @@ export const OperatorRoles: readonly string[] = ['PlatformAdministrator', 'Platf
 export const PP = {
   TenantsRead: 'platform.tenants.read', TenantsManage: 'platform.tenants.manage', BillingRead: 'platform.billing.read', BillingManage: 'platform.billing.manage',
   PlansManage: 'platform.plans.manage', OperatorsManage: 'platform.operators.manage', ConfigManage: 'platform.config.manage', MonitorRead: 'platform.monitor.read',
-  AuditRead: 'platform.audit.read',
+  AuditRead: 'platform.audit.read', StatutoryManage: 'platform.statutory.manage', StatutoryApprove: 'platform.statutory.approve',
 } as const

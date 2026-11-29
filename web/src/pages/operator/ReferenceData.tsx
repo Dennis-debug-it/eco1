@@ -1,18 +1,22 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../../lib/api'
+import { PP, useAuth } from '../../lib/auth'
+import { StatutoryRules } from '../Statutory'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tabs } from '../../components/ui'
 
 type Bank = { code: string; name: string; swiftCode?: string; branchCount: number }
 
 export default function ReferenceDataPage() {
-  const [tab, setTab] = useState<'banks' | 'vat'>('banks')
+  const { can } = useAuth()
+  const [tab, setTab] = useState<'banks' | 'vat' | 'statutory'>('banks')
   return (
     <>
       <PageHead title="Reference data" sub="Shared data every organisation uses. Changes apply to all of them." />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'banks', label: 'Bank directory' }, { id: 'vat', label: 'VAT on invoices' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'banks', label: 'Bank directory' }, { id: 'vat', label: 'VAT on invoices' }, ...(can(PP.StatutoryManage) ? [{ id: 'statutory' as const, label: 'Statutory rules' }] : [])]} />
       {tab === 'banks' && <Banks />}
       {tab === 'vat' && <Vat />}
+      {tab === 'statutory' && <StatutoryRules platform canManage={can(PP.StatutoryManage)} canApprove={can(PP.StatutoryApprove)} />}
     </>
   )
 }

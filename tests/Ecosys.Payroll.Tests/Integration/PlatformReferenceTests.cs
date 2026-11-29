@@ -59,4 +59,37 @@ public partial class SaasTests
         }
         Assert.Contains("platform.vat.scheduled", await app.WithDbAsync(null, db => db.PayrollAuditLogs.Select(a => a.Action).ToListAsync()));
     }
+
+    [Fact]
+    public async Task Platform_statutory_rules_change_by_new_version_approved_by_a_second_administrator()
+    {
+        var author = await OperatorAsync();
+        var approver = await OperatorAsync();
+        var ops = await OperatorAsync(Roles.PlatformOperations);
+        var (customer, _, _) = await SignUpAsync("Statutory Reader Ltd");
+        Assert.Equal(HttpStatusCode.Forbidden, (await ops.GetAsync($"{P}/statutory-rules")).StatusCode);
+
+        // A new version of the housing levy with the same figures, far in the future so no payroll in this suite changes.
+        var current = (await author.GetJson($"{P}/statutory-rules?jurisdiction=KE")).AsArray()
+            .Select(r => r!["version"]!).Where(v => v["ruleCode"].Str() == "KE.AHL" && v["approvalStatus"].Str() == "Approved")
+            .OrderByDescending(v => v["version"]!.GetValue<int>()).First();
+        var body = System.Text.Json.Nodes.JsonNode.Parse(current.ToJsonString())!.AsObject();
+        body["effectiveFrom"] = "2031-01-01"; body["effectiveTo"] = null; body["approvalNote"] = null;
+        var draft = await author.PostJson($"{P}/statutory-rules", body);
+        Assert.Null(draft["tenantId"]);
+        var id = draft["id"].Id();
+        await author.PostJson($"{P}/statutory-rules/{id}/submit");
+
+        // Organisations can't see it, approve it or reject it.
+        Assert.DoesNotContain((await customer.GetJson($"{B}/statutory-rules?jurisdiction=KE")).AsArray(), r => r!["id"].Id() == id);
+        Assert.Equal(HttpStatusCode.Forbidden, (await customer.PostAsJsonAsync($"{B}/statutory-rules/{id}/approve", new { }, PayrollApiFixture.Json)).StatusCode);
+        // Nor can its author.
+        Assert.Equal(HttpStatusCode.Forbidden, (await author.PostAsJsonAsync($"{P}/statutory-rules/{id}/approve", new { }, PayrollApiFixture.Json)).StatusCode);
+
+        await approver.PostJson($"{P}/statutory-rules/{id}/approve", new { note = "Checked against the Finance Act" });
+        var rules = (await customer.GetJson($"{B}/statutory-rules/effective?jurisdiction=KE&asOf=2031-02-01")).AsArray();
+        Assert.Contains(rules, r => r!["ruleCode"].Str() == "KE.AHL" && r["version"]!.GetValue<int>() == draft["version"]!.GetValue<int>());
+        var before = (await customer.GetJson($"{B}/statutory-rules/effective?jurisdiction=KE&asOf=2030-12-31")).AsArray();
+        Assert.Contains(before, r => r!["ruleCode"].Str() == "KE.AHL" && r["version"]!.GetValue<int>() == current["version"]!.GetValue<int>());
+    }
 }

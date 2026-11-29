@@ -31,7 +31,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
 ## Rules of the codebase
 
 - **Money is `decimal`.** Never use `double` or `float`. Round through `RoundingRule`.
-- **Nothing statutory is hardcoded.** Rates, thresholds, caps and reliefs live in `StatutoryRuleVersion`. A change is a new effective-dated version, never an edit of an approved one. Seed versions live in `KenyaStatutoryRules`.
+- **Nothing statutory is hardcoded.** Rates, thresholds, caps and reliefs live in `StatutoryRuleVersion`. A change is a new effective-dated version, never an edit of an approved one. Seed versions live in `KenyaStatutoryRules`. Platform-wide versions can also be drafted in the operator console (Reference data) by a platform administrator and approved by a different one (`platform.statutory.*`); organisations never touch them.
 - **The engine is pure.** `Ecosys.Payroll.Engine` has no DB, HTTP or clock access. `PayrollInputAssembler` builds its inputs.
 - **Tenant safety:**
   - every tenant row derives from `TenantEntity`

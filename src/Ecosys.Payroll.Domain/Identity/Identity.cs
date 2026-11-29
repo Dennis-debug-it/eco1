@@ -64,8 +64,12 @@ public static class PlatformPermissions
     public const string MonitorRead = "platform.monitor.read";
     /// <summary>Operator activity, sign-in history and security events across the platform.</summary>
     public const string AuditRead = "platform.audit.read";
+    /// <summary>Draft new versions of the platform-wide statutory rules every organisation's payroll uses.</summary>
+    public const string StatutoryManage = "platform.statutory.manage";
+    /// <summary>Approve those versions. Never the author's own (separation of duties), so it takes two administrators.</summary>
+    public const string StatutoryApprove = "platform.statutory.approve";
 
-    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead];
+    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead, StatutoryManage, StatutoryApprove];
 
     public static IReadOnlySet<string> ForRoles(IEnumerable<string> roles)
     {
