@@ -163,6 +163,7 @@ api.MapContracts();
 api.MapIntegrations();
 api.MapSupportAccess();
 api.MapAnnouncements();
+api.MapSupportTickets();
 app.MapPlatform();
 app.MapPublicApi();
 

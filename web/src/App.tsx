@@ -46,6 +46,8 @@ import { PendingSupportAlert, SupportBanner } from './components/SupportAccess'
 import { AnnouncementBanners, WhatsNewPage } from './components/Announcements'
 import AnnouncementsPage from './pages/operator/Announcements'
 import UsagePage from './pages/operator/Usage'
+import TicketsPage, { TicketPage } from './pages/operator/Tickets'
+import HelpSupportPage from './pages/HelpSupport'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -107,6 +109,7 @@ export default function App() {
     { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage), section: 'Platform' },
     { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
+    { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage), section: 'Platform' },
     { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage), section: 'Platform' },
     { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
@@ -136,6 +139,7 @@ export default function App() {
     { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage), section: 'Administration' },
     { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage), section: 'Administration' },
     { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage), section: 'Administration' },
+    { to: '/help', label: 'Help & support', show: !employeeOnly && !user.support, section: 'Administration' },
     { to: '/whats-new', label: "What's new", show: true, section: 'Administration' },
   ]
 
@@ -189,6 +193,9 @@ export default function App() {
           <Route path="/operator/reference" element={<ReferenceDataPage />} />
           <Route path="/operator/announcements" element={<AnnouncementsPage />} />
           <Route path="/operator/usage" element={<UsagePage />} />
+          <Route path="/operator/tickets" element={<TicketsPage />} />
+          <Route path="/operator/tickets/:id" element={<TicketPage />} />
+          <Route path="/help" element={<HelpSupportPage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />

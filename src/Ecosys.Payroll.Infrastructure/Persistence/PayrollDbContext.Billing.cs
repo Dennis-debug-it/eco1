@@ -6,6 +6,7 @@ namespace Ecosys.Payroll.Infrastructure.Persistence;
 public partial class PayrollDbContext
 {
     public const string InvoiceNumberSequence = "subscription_invoice_number";
+    public const string TicketNumberSequence = "support_ticket_number";
 
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
@@ -18,11 +19,16 @@ public partial class PayrollDbContext
     public DbSet<Domain.Organisation.Announcement> Announcements => Set<Domain.Organisation.Announcement>();
     public DbSet<TenantUsageSnapshot> TenantUsageSnapshots => Set<TenantUsageSnapshot>();
     public DbSet<ApiCallCount> ApiCallCounts => Set<ApiCallCount>();
+    public DbSet<Domain.Identity.SupportTicket> SupportTickets => Set<Domain.Identity.SupportTicket>();
+    public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
     public DbSet<Domain.Organisation.AnnouncementDismissal> AnnouncementDismissals => Set<Domain.Organisation.AnnouncementDismissal>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
         b.HasSequence<long>(InvoiceNumberSequence).StartsAt(1001);
+        b.HasSequence<long>(TicketNumberSequence).StartsAt(1001);
+        TenantEntity<Domain.Identity.SupportTicket>(b, e => { e.HasIndex(x => x.Number).IsUnique(); e.HasIndex(x => new { x.Status, x.LastActivityAt }); e.HasIndex(x => x.AssignedToId); });
+        TenantEntity<Domain.Identity.SupportTicketMessage>(b, e => e.HasIndex(x => x.TicketId));
 
         // Platform price list: readable by every tenant (sign-up, plan changes), written only by the operator.
         b.Entity<Plan>(e =>
@@ -82,6 +88,10 @@ public partial class PayrollDbContext
             e.HasOne<SubscriptionInvoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
         });
     }
+
+    /// <summary>Next platform-wide ticket number, e.g. T-001001.</summary>
+    public async Task<string> NextTicketNumberAsync(CancellationToken ct) =>
+        $"T-{await Database.SqlQueryRaw<long>($"SELECT nextval('{TicketNumberSequence}') AS \"Value\"").SingleAsync(ct):000000}";
 
     /// <summary>Next platform-wide invoice number, e.g. INV-001001. Gap-free numbering is not guaranteed (a rolled-back issue skips one).</summary>
     public async Task<string> NextInvoiceNumberAsync(CancellationToken ct) =>

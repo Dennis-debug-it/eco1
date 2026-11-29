@@ -74,8 +74,10 @@ public static class PlatformPermissions
     public const string SupportBreakGlass = "platform.support.breakglass";
     /// <summary>Write, publish and withdraw announcements and release notes.</summary>
     public const string AnnouncementsManage = "platform.announcements.manage";
+    /// <summary>Read and answer customers' support tickets.</summary>
+    public const string TicketsManage = "platform.tickets.manage";
 
-    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead, StatutoryManage, StatutoryApprove, SupportRequest, SupportBreakGlass, AnnouncementsManage];
+    public static readonly string[] All = [TenantsRead, TenantsManage, BillingRead, BillingManage, PlansManage, OperatorsManage, ConfigManage, MonitorRead, AuditRead, StatutoryManage, StatutoryApprove, SupportRequest, SupportBreakGlass, AnnouncementsManage, TicketsManage];
 
     public static IReadOnlySet<string> ForRoles(IEnumerable<string> roles)
     {
@@ -88,10 +90,10 @@ public static class PlatformPermissions
                     set.UnionWith(All);
                     break;
                 case Roles.PlatformOperations:
-                    set.UnionWith([TenantsRead, TenantsManage, MonitorRead, SupportRequest, AnnouncementsManage]);
+                    set.UnionWith([TenantsRead, TenantsManage, MonitorRead, SupportRequest, AnnouncementsManage, TicketsManage]);
                     break;
                 case Roles.PlatformFinance:
-                    set.UnionWith([TenantsRead, BillingRead, BillingManage]);
+                    set.UnionWith([TenantsRead, BillingRead, BillingManage, TicketsManage]);
                     break;
             }
         }
