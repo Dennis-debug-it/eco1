@@ -25,6 +25,8 @@ public static class PasswordResetEndpoints
 {
     public const string RateLimit = "password-reset";
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(1);
+    /// <summary>For an account someone else opened: the person may not read their email within the hour.</summary>
+    public static readonly TimeSpan InvitationLifetime = TimeSpan.FromDays(3);
     /// <summary>A second request inside this window sends nothing, so the endpoint cannot be used to flood a mailbox.</summary>
     private static readonly TimeSpan ResendInterval = TimeSpan.FromMinutes(1);
     /// <summary>Without an organisation code, at most this many accounts sharing the email address get a link.</summary>
@@ -49,11 +51,9 @@ public static class PasswordResetEndpoints
                 .OrderBy(x => x.t.Name).Take(MaxAccountsPerRequest).ToListAsync(ct);
             foreach (var (user, tenant) in accounts.Select(x => (x.u, x.t)))
             {
-                if (user.PasswordResetExpiresAt is { } exp && exp - TokenLifetime > now - ResendInterval) continue;
-                var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-                user.PasswordResetTokenHash = SignupEndpoints.Hash(token);
-                user.PasswordResetExpiresAt = now.Add(TokenLifetime);
-                var link = Link(config, token);
+                // A normal link sent under a minute ago; a longer-lived invitation link is simply replaced.
+                if (user.PasswordResetExpiresAt is { } exp && exp > now.Add(TokenLifetime - ResendInterval) && exp <= now.Add(TokenLifetime)) continue;
+                var link = IssueLink(user, config, now, TokenLifetime);
                 notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.reset.link", "Reset your Ecosys Payroll password",
                     $"We received a request to reset the password for {user.Email} in {tenant.Name} (organisation code '{tenant.Slug}'). Choose a new password here: {link} . " +
                     "The link works for one hour and only once. If you didn't ask for this, ignore this email: your password has not changed.",
@@ -148,6 +148,15 @@ public static class PasswordResetEndpoints
 
     /// <summary>Any other way of setting the password makes an outstanding reset link useless.</summary>
     public static void ClearResetToken(User u) { u.PasswordResetTokenHash = null; u.PasswordResetExpiresAt = null; }
+
+    /// <summary>Gives the user a single-use link to choose a password, replacing any earlier one. Only its hash is stored.</summary>
+    public static string IssueLink(User user, IConfiguration config, DateTimeOffset now, TimeSpan lifetime)
+    {
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        user.PasswordResetTokenHash = SignupEndpoints.Hash(token);
+        user.PasswordResetExpiresAt = now.Add(lifetime);
+        return Link(config, token);
+    }
 
     private static string Link(IConfiguration config, string token) =>
         $"{(config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example").TrimEnd('/')}/reset-password?token={token}";

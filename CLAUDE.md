@@ -57,6 +57,8 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - The operator console (`/api/platform`) never returns employee or payroll data.
   - Operator roles (`Roles.Platform`: administrator, operations, finance) hold only `PlatformPermissions`, and only when signed in to the `platform` organisation. Give every `/api/platform` endpoint `.Need(PlatformPermissions.X)`, and leave money (revenue, balances, invoices) out of responses for callers without `platform.billing.read`.
   - Operator accounts are managed only under `/api/platform/operators`. Tenant user administration refuses operator roles.
+  - An operator never learns a customer's password. Accounts the console opens in a customer organisation get a single-use link (`PasswordResetEndpoints.IssueLink`), and the organisation's administrators are told why.
+  - Blocking sign-in or archiving an organisation also ends its open sessions (`EndSessionsAsync`). Archiving never deletes records.
 - **Payslips** carry balances captured at issue (`Payslip.NssfContributionsToDate`, `LeaveBalances`, from `PayslipFacts`) so reprints match. Never show the employer's total cost or medical premiums to employees.
 - **Dependants and beneficiaries** change only through `DependantService`: documents, then verify, then approve by a different person. Only approved records count (medical cover, death-in-service dues).
 - **Offer letters** go through `OfferLetterService`. They state the salary: drafting and sending need `salary.write`, reading needs `salary.read`, and emails to the candidate carry the link but never the figures. A sent letter is frozen; changing the offer needs the letter withdrawn.

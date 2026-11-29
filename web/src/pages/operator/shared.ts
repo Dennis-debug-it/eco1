@@ -30,7 +30,9 @@ export type InvoiceRow = {
   dueOn: string; currency: string; total: number; amountPaid: number; balance: number; status: string; overdue: boolean
 }
 export type TenantDetail = {
-  tenant: { id: string; name: string; slug: string; isActive: boolean; createdAt: string }
+  tenant: { id: string; name: string; slug: string; isActive: boolean; createdAt: string; defaultJurisdiction: string; defaultCurrency: string; archivedAt?: string; archivedBy?: string; archiveReason?: string }
+  onboarding: { key: string; label: string; done: boolean }[]
+  jurisdictions: { code: string; name: string; currency: string }[]
   migration?: { inMigration: boolean; migrationStartedAt?: string; goLiveSignedAt?: string; goLiveSignedBy?: string; goLiveFrom?: string }
   subscription?: { status: string; trialEndsOn?: string; activatedAt?: string; currentPeriodStart?: string; currentPeriodEnd?: string; cancelAtPeriodEnd: boolean; suspensionReason?: string; inTrialStage?: boolean; billingName?: string; billingEmail?: string; billingTaxPin?: string } | null
   /** The full plan with prices for billing roles; only id, code and name otherwise. */

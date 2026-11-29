@@ -22,6 +22,26 @@ public class Tenant : Entity
     public DateOnly? GoLiveFrom { get; set; }
 
     public bool InMigration => MigrationStartedAt is not null && GoLiveSignedAt is null;
+
+    /// <summary>
+    /// Set when the operator closes the organisation for good (it left, or never started). Sign-in is blocked and it drops
+    /// out of the operator's working lists, but every record is kept until a deletion request says otherwise.
+    /// </summary>
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public string? ArchivedBy { get; set; }
+    public string? ArchiveReason { get; set; }
+
+    public bool IsArchived => ArchivedAt is not null;
+}
+
+/// <summary>Payroll jurisdictions the engine can calculate, with the currency each pays in. Add one only with its calculator and rules.</summary>
+public static class SupportedJurisdictions
+{
+    public sealed record Jurisdiction(string Code, string Name, string Currency);
+
+    public static readonly Jurisdiction[] All = [new("KE", "Kenya", "KES")];
+
+    public static Jurisdiction? Find(string? code) => All.FirstOrDefault(j => j.Code.Equals(code?.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
 public class LegalEntity : TenantEntity

@@ -3,6 +3,7 @@ using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Billing;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
+using Ecosys.Payroll.Domain.Organisation;
 using Ecosys.Payroll.Domain.Payroll;
 using Ecosys.Payroll.Infrastructure.Documents;
 using Ecosys.Payroll.Infrastructure.Persistence;
@@ -63,13 +64,14 @@ public static partial class PlatformEndpoints
                 TrialsEndingThisWeek: subs.Count(s => s.Status == SubscriptionStatus.Trialing && s.TrialEndsOn <= today.AddDays(7)),
                 PastDue: subs.Count(s => s.Status == SubscriptionStatus.PastDue),
                 ReadOnly: subs.Count(s => s.IsReadOnly && !s.InTrialStage),
-                SignInBlocked: await db.Tenants.CountAsync(t => !t.IsActive && t.Slug != PlatformAdminProvisioner.PlatformSlug, ct),
+                SignInBlocked: await db.Tenants.CountAsync(t => !t.IsActive && t.ArchivedAt == null && t.Slug != PlatformAdminProvisioner.PlatformSlug, ct),
                 OverdueInvoices: money ? open.Count(i => i.DueOn < today) : null);
             return Results.Ok(new
             {
                 saas = options.Enabled,
-                tenants = await db.Tenants.CountAsync(t => t.Slug != PlatformAdminProvisioner.PlatformSlug, ct),
-                managed = await db.Tenants.CountAsync(t => t.Slug != PlatformAdminProvisioner.PlatformSlug && !db.Subscriptions.Any(s => s.TenantId == t.Id), ct),
+                tenants = await db.Tenants.CountAsync(t => t.Slug != PlatformAdminProvisioner.PlatformSlug && t.ArchivedAt == null, ct),
+                managed = await db.Tenants.CountAsync(t => t.Slug != PlatformAdminProvisioner.PlatformSlug && t.ArchivedAt == null && !db.Subscriptions.Any(s => s.TenantId == t.Id), ct),
+                archived = await db.Tenants.CountAsync(t => t.ArchivedAt != null, ct),
                 byStatus = subs.GroupBy(s => s.Status).ToDictionary(x => x.Key.ToString(), x => x.Count()),
                 // Revenue and balances need billing rights.
                 mrrExVat = money ? mrr : (decimal?)null,
@@ -94,7 +96,9 @@ public static partial class PlatformEndpoints
         {
             var money = ctx.Has(PlatformPermissions.BillingRead);
             // The operator's own organisation is not a customer.
-            var tenants = await db.Tenants.Where(t => t.Slug != PlatformAdminProvisioner.PlatformSlug).OrderBy(t => t.Name).ToListAsync(ct);
+            // Archived organisations are closed: listed only when asked for.
+            var archived = string.Equals(status, "Archived", StringComparison.OrdinalIgnoreCase);
+            var tenants = await db.Tenants.Where(t => t.Slug != PlatformAdminProvisioner.PlatformSlug && (t.ArchivedAt != null) == archived).OrderBy(t => t.Name).ToListAsync(ct);
             var subs = await db.Subscriptions.ToDictionaryAsync(s => s.TenantId, ct);
             var plans = await db.Plans.IgnoreQueryFilters().ToDictionaryAsync(p => p.Id, ct);
             var headcounts = await Headcounts(db, ct);
@@ -108,7 +112,7 @@ public static partial class PlatformEndpoints
                 var p = s is null ? null : plans[s.PlanId];
                 return new
                 {
-                    t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt, status = s?.Status.ToString() ?? "Managed", plan = p?.Name, planCode = p?.Code, trialEndsOn = s?.TrialEndsOn,
+                    t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt, status = t.IsArchived ? "Archived" : s?.Status.ToString() ?? "Managed", plan = p?.Name, planCode = p?.Code, trialEndsOn = s?.TrialEndsOn,
                     employees = headcounts.GetValueOrDefault(t.Id), balance = money ? balances.GetValueOrDefault(t.Id) : (decimal?)null, lastLoginAt = lastLogin.GetValueOrDefault(t.Id),
                     suspensionReason = s?.SuspensionReason, cancelAtPeriodEnd = s?.CancelAtPeriodEnd ?? false,
                 };
@@ -127,7 +131,9 @@ public static partial class PlatformEndpoints
             var users = (await db.Users.Where(u => u.TenantId == id).ToListAsync(ct));
             return Results.Ok(new
             {
-                tenant = new { t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt },
+                tenant = new { t.Id, t.Name, t.Slug, t.IsActive, t.CreatedAt, t.DefaultJurisdiction, t.DefaultCurrency, t.ArchivedAt, t.ArchivedBy, t.ArchiveReason },
+                onboarding = await OnboardingAsync(db, t, sub, ct),
+                jurisdictions = SupportedJurisdictions.All,
                 // Where the customer is in moving off their previous payroll system. State only: no employee or payroll figures.
                 migration = new { inMigration = t.InMigration, t.MigrationStartedAt, t.GoLiveSignedAt, t.GoLiveSignedBy, t.GoLiveFrom },
                 subscription = sub, plan = plan is null ? null : money ? BillingEndpoints.PlanView(plan) : new { plan.Id, plan.Code, plan.Name },
@@ -175,14 +181,17 @@ public static partial class PlatformEndpoints
             Done(cache, id, await billing.ReactivateAsync(id, BusinessClock.Today(), ct))).Need(PlatformPermissions.BillingManage);
 
         // Blocks every sign-in to the organisation (abuse, legal hold). Billing suspension is the usual tool; this is the hard stop.
-        g.MapPost("/tenants/{id:guid}/access", async (Guid id, AccessBody b, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        g.MapPost("/tenants/{id:guid}/access", async (Guid id, AccessBody b, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, CancellationToken ct) =>
         {
             var t = await db.Tenants.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Tenant", id);
             if (t.Id == ctx.TenantId && !b.Enabled) throw new DomainException("You can't disable sign-in to your own organisation.", "VALIDATION");
+            if (t.IsArchived) throw new InvalidStateException("The organisation is archived. Restore it to allow sign-in again.");
             if (!b.Enabled && string.IsNullOrWhiteSpace(b.Reason)) throw new DomainException("Give a reason for blocking sign-in.", "VALIDATION");
             t.IsActive = b.Enabled;
+            var ended = b.Enabled ? new List<Guid>() : await EndSessionsAsync(db, id, ct);
             db.PayrollAuditLogs.Add(new PayrollAuditLog { TenantId = id, ActorId = ctx.UserId, ActorName = ctx.UserName, Action = b.Enabled ? "tenant.access.enabled" : "tenant.access.disabled", EntityType = "Tenant", EntityId = id, Details = System.Text.Json.JsonSerializer.Serialize(new { reason = b.Reason }), IpAddress = ctx.IpAddress });
             await db.SaveChangesAsync(ct);
+            foreach (var u in ended) sessions.Invalidate(u);
             return Results.NoContent();
         }).Need(PlatformPermissions.TenantsManage);
 
@@ -250,6 +259,7 @@ public static partial class PlatformEndpoints
             return Results.Ok(BillingEndpoints.PlanView(p));
         }).Need(PlatformPermissions.PlansManage);
 
+        g.MapTenantManagement();
         g.MapOperatorAccounts();
     }
 

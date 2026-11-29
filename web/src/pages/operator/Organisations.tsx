@@ -23,7 +23,7 @@ export default function OrganisationsPage() {
         <div className="toolbar">
           <input placeholder="Search name or code" value={search} onChange={e => setSearch(e.target.value)} aria-label="Search organisations" />
           <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
-            <option value="">All statuses</option>{['Trialing', 'Active', 'PastDue', 'Suspended', 'Cancelled', 'Managed'].map(s => <option key={s} value={s}>{s === 'PastDue' ? 'Past due' : s}</option>)}
+            <option value="">All statuses</option>{['Trialing', 'Active', 'PastDue', 'Suspended', 'Cancelled', 'Managed', 'Archived'].map(s => <option key={s} value={s}>{s === 'PastDue' ? 'Past due' : s}</option>)}
           </select>
         </div>
         <ErrorBox error={q.error} />
