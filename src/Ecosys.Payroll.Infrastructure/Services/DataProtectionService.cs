@@ -155,7 +155,7 @@ public sealed class DataProtectionService(PayrollDbContext db, ITenantContext te
         foreach (var m in await db.NotificationMessages.Where(m => m.EntityId == e.Id).ToListAsync(ct)) { m.Recipient = "removed"; m.RecipientName = null; m.Body = "[removed]"; }
         foreach (var u in await db.Users.Where(u => u.EmployeeId == e.Id).ToListAsync(ct))
         {
-            u.Email = $"removed-{u.Id:N}@invalid"; u.DisplayName = label; u.Phone = null; u.PasswordHash = null; u.MfaSecret = null; u.MfaEnabled = false;
+            u.Email = $"removed-{u.Id:N}@invalid"; u.DisplayName = label; u.Phone = null; u.PasswordHash = null; u.MfaSecret = null; u.MfaEnabled = false; u.MfaCodeHash = null;
             u.IsActive = false; u.ExternalSubject = null; u.RotateSecurityStamp();
         }
 

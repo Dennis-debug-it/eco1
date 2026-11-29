@@ -67,6 +67,7 @@ public static class DependencyInjection
         services.AddScoped<ReportingService>();
         services.AddScoped<DemoDataSeeder>();
         services.AddScoped<NotificationService>();
+        services.AddScoped<OneTimeCodes>();
         services.AddScoped<BankDirectoryService>();
         services.AddScoped<LeaveBalanceService>();
         services.AddScoped<PayslipFacts>();

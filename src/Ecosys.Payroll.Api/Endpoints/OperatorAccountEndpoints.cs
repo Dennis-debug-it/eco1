@@ -85,7 +85,7 @@ public static class OperatorAccountEndpoints
         {
             var (u, _) = await TargetAsync(id, ctx, db, ct, notSelf: "Use your own security settings to change your authenticator.");
             if (string.IsNullOrWhiteSpace(b.Reason)) throw new DomainException("Give a reason for resetting the authenticator.", "VALIDATION");
-            u.MfaEnabled = false; u.MfaSecret = null; u.LastTotpStep = null;
+            u.MfaEnabled = false; u.MfaSecret = null; u.LastTotpStep = null; u.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(u);
             return await Changed(u, "platform.operator.mfa_reset", new { reason = b.Reason.Trim() }, db, sessions, audit, ct);
         }).Need(PlatformPermissions.OperatorsManage);
 

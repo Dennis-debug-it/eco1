@@ -107,7 +107,7 @@ public sealed class TenantContextMiddleware(RequestDelegate next, IConfiguration
         {
             http.Response.StatusCode = StatusCodes.Status403Forbidden;
             await http.Response.WriteAsJsonAsync(new { title = "Multi-factor authentication required", status = 403, code = "MFA_REQUIRED",
-                detail = "Your role requires multi-factor authentication. Enrol an authenticator app, then sign in again with a code." });
+                detail = "Your role requires two-step verification. Turn it on (authenticator app or email), then sign in again with a code." });
             return;
         }
         await next(http);

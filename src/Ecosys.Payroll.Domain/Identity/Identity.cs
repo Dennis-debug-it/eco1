@@ -201,8 +201,14 @@ public class User : TenantEntity
     public Guid? EmployeeId { get; set; }
     public bool IsActive { get; set; } = true;
     public bool MfaEnabled { get; set; }
-    /// <summary>Base32 TOTP secret, encrypted at rest.</summary>
+    /// <summary>How the second step is done. Chosen at enrolment; meaningful while <see cref="MfaEnabled"/>.</summary>
+    public MfaMethod MfaMethod { get; set; }
+    /// <summary>Base32 TOTP secret, encrypted at rest. Authenticator method only.</summary>
     public string? MfaSecret { get; set; }
+    /// <summary>SHA-256 of the one-time code last sent by email (or, later, SMS or call). Single use; cleared when used.</summary>
+    public string? MfaCodeHash { get; set; }
+    public DateTimeOffset? MfaCodeExpiresAt { get; set; }
+    public DateTimeOffset? MfaCodeSentAt { get; set; }
     public string? Phone { get; set; }
     public DateTimeOffset? LastLoginAt { get; set; }
 
@@ -225,3 +231,10 @@ public class User : TenantEntity
 
     public void RotateSecurityStamp() => SecurityStamp = Guid.NewGuid();
 }
+
+/// <summary>
+/// How a user completes two-step verification. Authenticator: a code from an app (TOTP). Email: a one-time code sent to
+/// the account's email address. SMS and voice call will join once a provider is set up; they send the same one-time
+/// code through another channel (see OneTimeCodes).
+/// </summary>
+public enum MfaMethod { Authenticator, Email }

@@ -71,7 +71,7 @@ public static class PasswordResetEndpoints
         {
             if (config["Auth:Mode"] == "Ecosys") return Results.NotFound();
             var (user, _) = await FindAsync(db, req.Token, DateTimeOffset.UtcNow, ct);
-            return user is null ? InvalidLink() : Results.Ok(new { mfaRequired = user.MfaEnabled });
+            return user is null ? InvalidLink() : Results.Ok(new { mfaRequired = AuthenticatorAtReset(user) });
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
 
         auth.MapPost("/password/reset", async (CompletePasswordResetRequest req, PayrollDbContext db, NotificationService notify, SessionValidator sessions,
@@ -84,7 +84,7 @@ public static class PasswordResetEndpoints
 
             // Authenticator first, so a mailbox alone learns nothing about the password rules either.
             long? step = null;
-            if (user.MfaEnabled)
+            if (AuthenticatorAtReset(user))
             {
                 if (user.LockedUntil is { } until && until > now)
                     return Results.Json(new { title = "Account temporarily locked", status = 429, code = "ACCOUNT_LOCKED",
@@ -131,6 +131,12 @@ public static class PasswordResetEndpoints
             return Results.Ok(new { slug = tenant.Slug, email = user.Email, mfaEnabled = user.MfaEnabled });
         }).AllowAnonymous().RequireRateLimiting(RateLimit);
     }
+
+    /// <summary>
+    /// A reset asks for the authenticator code, so a mailbox alone can't take over the account. With the email method
+    /// the code would go to that same mailbox and prove nothing more than the link does, so none is asked for.
+    /// </summary>
+    private static bool AuthenticatorAtReset(User user) => user.MfaEnabled && user.MfaMethod == MfaMethod.Authenticator;
 
     /// <summary>The account a live reset link belongs to, or nulls if the link is unknown, used, expired or the account is closed.</summary>
     private static async Task<(User? User, Tenant? Tenant)> FindAsync(PayrollDbContext db, string? token, DateTimeOffset now, CancellationToken ct)

@@ -42,10 +42,11 @@ public static class UsageMeters
     public static IEnumerable<string> All => Labels.Keys;
 
     /// <summary>
-    /// Messages Ecosys sends about the service itself (billing, support, data requests, announcements, operator alerts):
+    /// Messages Ecosys sends about the service itself (billing, support, data requests, announcements, operator alerts,
+    /// sign-in codes and account security):
     /// never charged to the customer.
     /// </summary>
-    public static readonly string[] OwnTemplatePrefixes = ["billing.", "support.", "data.", "platform.", "announcement"];
+    public static readonly string[] OwnTemplatePrefixes = ["billing.", "support.", "data.", "platform.", "announcement", "auth."];
 }
 
 /// <summary>

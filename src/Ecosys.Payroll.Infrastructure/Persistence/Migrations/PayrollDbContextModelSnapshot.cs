@@ -6118,9 +6118,26 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("locked_until");
 
+                    b.Property<DateTimeOffset?>("MfaCodeExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("mfa_code_expires_at");
+
+                    b.Property<string>("MfaCodeHash")
+                        .HasColumnType("text")
+                        .HasColumnName("mfa_code_hash");
+
+                    b.Property<DateTimeOffset?>("MfaCodeSentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("mfa_code_sent_at");
+
                     b.Property<bool>("MfaEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("mfa_enabled");
+
+                    b.Property<string>("MfaMethod")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("mfa_method");
 
                     b.Property<string>("MfaSecret")
                         .HasColumnType("text")

@@ -12,14 +12,17 @@ namespace Ecosys.Payroll.Api.Endpoints;
 
 public sealed record LoginRequest(string Tenant, string Email, string Password, string? Code = null);
 public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, MeResponse User);
-public sealed record MeResponse(Guid Id, string Email, string DisplayName, Guid TenantId, string TenantName, Guid? EmployeeId, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, IReadOnlyList<Guid> LegalEntityIds, bool MfaEnabled = false, bool MfaRequired = false, bool MfaSatisfied = false, bool MustChangePassword = false, string? TenantSlug = null, SupportSessionInfo? Support = null);
+public sealed record MeResponse(Guid Id, string Email, string DisplayName, Guid TenantId, string TenantName, Guid? EmployeeId, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, IReadOnlyList<Guid> LegalEntityIds, bool MfaEnabled = false, bool MfaRequired = false, bool MfaSatisfied = false, bool MustChangePassword = false, string? TenantSlug = null, SupportSessionInfo? Support = null, string? MfaMethod = null);
 public sealed record SupportSessionInfo(Guid GrantId, string OperatorName, string Scope, bool IncludesPay, DateTimeOffset ExpiresAt, bool BreakGlass);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record ResetPasswordRequest(string? NewPassword);
 public sealed record UpdateUserRequest(string DisplayName, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, bool IsActive, string? Phone = null);
 public sealed record CreateUserRequest(string Email, string DisplayName, string Password, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, string? Phone = null);
 public sealed record MfaCode(string Code);
-public sealed record MfaSetupResponse(string Secret, string ProvisioningUri);
+/// <summary>Method "Authenticator" (default) or "Email".</summary>
+public sealed record MfaSetupRequest(MfaMethod? Method);
+/// <summary>Authenticator: the secret to add to the app. Email: where the code went.</summary>
+public sealed record MfaSetupResponse(string? Secret, string? ProvisioningUri, string Method = "Authenticator", string? SentTo = null, int? ResendInSeconds = null);
 
 public static class AuthEndpoints
 {
@@ -29,7 +32,7 @@ public static class AuthEndpoints
         g.MapPasswordReset();
 
         // Local development identity. In Auth:Mode=Ecosys this endpoint is disabled and tokens come from the platform IdP.
-        g.MapPost("/login", async (LoginRequest req, PayrollDbContext db, TokenService tokens, IConfiguration config, NotificationService notify, CancellationToken ct) =>
+        g.MapPost("/login", async (LoginRequest req, PayrollDbContext db, TokenService tokens, IConfiguration config, NotificationService notify, OneTimeCodes codes, CancellationToken ct) =>
         {
             if (config["Auth:Mode"] == "Ecosys") return Results.Problem("Local login is disabled; sign in through Ecosys identity.", statusCode: 400);
             db.IgnoreTenantFilter = true;
@@ -71,10 +74,28 @@ public static class AuthEndpoints
             // Self-service sign-ups confirm their email before the first sign-in (checked after the password, so it reveals nothing).
             if (user.EmailVerificationTokenHash is not null)
                 return Results.Json(new { title = "Confirm your email address", status = 403, code = "EMAIL_NOT_VERIFIED", detail = "Open the confirmation link we emailed you, then sign in. Didn't get it? Request a new link below." }, statusCode: 403);
-            if (user.MfaEnabled)
+            if (user.MfaEnabled && user.MfaMethod == MfaMethod.Email)
+            {
+                // Password first, then a code by email. Signing in again without a code sends a new one (at most once a minute).
+                if (string.IsNullOrWhiteSpace(req.Code))
+                {
+                    var send = codes.Send(user, "sign in to Ecosys Payroll", now);
+                    if (send.Sent) Log("auth.mfa.code_sent", "{\"method\":\"email\"}");
+                    await db.SaveChangesAsync(ct);
+                    return Results.Json(new
+                    {
+                        title = "Verification code sent", status = 401, code = "MFA_CODE_REQUIRED", method = "Email", sentTo = send.SentTo, resendInSeconds = send.ResendInSeconds,
+                        detail = send.Sent ? $"We emailed a 6-digit code to {send.SentTo}. It expires in 10 minutes." : $"We emailed a code to {send.SentTo} moments ago. It expires 10 minutes after it was sent.",
+                    }, statusCode: 401);
+                }
+                if (!OneTimeCodes.Consume(user, req.Code, now))
+                    return await FailAsync("auth.mfa.failed", Results.Json(new { title = "Invalid verification code", status = 401, code = "MFA_CODE_INVALID", method = "Email",
+                        detail = "The code is incorrect, has expired or was already used. Check the latest email, or send a new code." }, statusCode: 401));
+            }
+            else if (user.MfaEnabled)
             {
                 if (string.IsNullOrWhiteSpace(req.Code))
-                    return Results.Json(new { title = "Authentication code required", status = 401, code = "MFA_CODE_REQUIRED", detail = "Enter the 6-digit code from your authenticator app." }, statusCode: 401);
+                    return Results.Json(new { title = "Authentication code required", status = 401, code = "MFA_CODE_REQUIRED", method = "Authenticator", detail = "Enter the 6-digit code from your authenticator app." }, statusCode: 401);
                 var step = Totp.Match(user.MfaSecret!, req.Code, now);
                 if (step is null || step <= user.LastTotpStep) // a code that was already used to sign in is rejected (RFC 6238 section 5.2)
                     return await FailAsync("auth.mfa.failed", Results.Json(new { title = "Invalid authentication code", status = 401, code = "MFA_CODE_INVALID", detail = "The authentication code is incorrect, has expired or was already used. Wait for the next code." }, statusCode: 401));
@@ -150,23 +171,51 @@ public static class AuthEndpoints
         }).RequireAuthorization();
 
         // ---- MFA (TOTP) enrolment: setup → enable with a valid code (returns an MFA-satisfied token) ----
-        g.MapPost("/mfa/setup", async (ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        // Email: sends a code to the account's address (call again to resend, at most once a minute).
+        g.MapPost("/mfa/setup", async (MfaSetupRequest? body, ITenantContext ctx, PayrollDbContext db, AuditService audit, OneTimeCodes codes, CancellationToken ct) =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
             if (user.MfaEnabled) return Results.Problem("MFA is already enabled. Disable it first to re-enrol.", statusCode: 409);
+            var method = body?.Method ?? MfaMethod.Authenticator;
+            if (method == MfaMethod.Email)
+            {
+                // Operator accounts reach every customer: they keep the stronger authenticator app.
+                if (user.Roles.Any(Roles.IsPlatform)) return Results.Problem("Operator accounts use an authenticator app for two-step verification.", statusCode: 400, title: "Use an authenticator app");
+                if (user.MfaMethod != MfaMethod.Email) OneTimeCodes.Clear(user);
+                user.MfaMethod = MfaMethod.Email; user.MfaSecret = null;
+                var send = codes.Send(user, "turn on two-step verification", DateTimeOffset.UtcNow);
+                if (send.Sent) audit.Record("auth.mfa.setup", nameof(User), user.Id, new { method = "email" });
+                await db.SaveChangesAsync(ct);
+                return Results.Ok(new MfaSetupResponse(null, null, nameof(MfaMethod.Email), send.SentTo, send.ResendInSeconds));
+            }
+            user.MfaMethod = MfaMethod.Authenticator;
+            OneTimeCodes.Clear(user);
             user.MfaSecret = Totp.NewSecret();
-            audit.Record("auth.mfa.setup", nameof(User), user.Id);
+            audit.Record("auth.mfa.setup", nameof(User), user.Id, new { method = "authenticator" });
             await db.SaveChangesAsync(ct);
             return Results.Ok(new MfaSetupResponse(user.MfaSecret, Totp.ProvisioningUri(user.MfaSecret, user.Email)));
+        }).RequireAuthorization();
+
+        // Email method: a code to confirm turning two-step verification off.
+        g.MapPost("/mfa/code", async (ITenantContext ctx, PayrollDbContext db, OneTimeCodes codes, CancellationToken ct) =>
+        {
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
+            if (!user.MfaEnabled || user.MfaMethod != MfaMethod.Email) return Results.Problem("Your codes come from your authenticator app.", statusCode: 409);
+            var send = codes.Send(user, "turn off two-step verification", DateTimeOffset.UtcNow);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { send.SentTo, send.ResendInSeconds, send.Sent });
         }).RequireAuthorization();
 
         g.MapPost("/mfa/enable", async (MfaCode body, ITenantContext ctx, PayrollDbContext db, TokenService tokens, AuditService audit, IConfiguration config, CancellationToken ct) =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
-            if (user.MfaSecret is null) return Results.Problem("Call /auth/mfa/setup first.", statusCode: 409);
-            if (!Totp.Verify(user.MfaSecret, body.Code, DateTimeOffset.UtcNow)) return Results.Problem("The authentication code is incorrect.", statusCode: 400, title: "Invalid code");
+            if (user.MfaEnabled) return Results.Problem("MFA is already enabled.", statusCode: 409);
+            var email = user.MfaMethod == MfaMethod.Email;
+            if (email ? user.MfaCodeHash is null : user.MfaSecret is null) return Results.Problem("Call /auth/mfa/setup first.", statusCode: 409);
+            if (email ? !OneTimeCodes.Consume(user, body.Code, DateTimeOffset.UtcNow) : !Totp.Verify(user.MfaSecret!, body.Code, DateTimeOffset.UtcNow))
+                return Results.Problem(email ? "The code is incorrect or has expired. Check the latest email, or send a new code." : "The authentication code is incorrect.", statusCode: 400, title: "Invalid code");
             user.MfaEnabled = true;
-            audit.Record("auth.mfa.enabled", nameof(User), user.Id);
+            audit.Record("auth.mfa.enabled", nameof(User), user.Id, new { method = email ? "email" : "authenticator" });
             await db.SaveChangesAsync(ct);
             var tenant = await db.Tenants.FirstAsync(t => t.Id == user.TenantId, ct);
             var (token, expires) = tokens.Issue(user, tenant, mfa: true);
@@ -176,8 +225,9 @@ public static class AuthEndpoints
         g.MapPost("/mfa/disable", async (MfaCode body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
-            if (!user.MfaEnabled || !Totp.Verify(user.MfaSecret!, body.Code, DateTimeOffset.UtcNow)) return Results.Problem("The authentication code is incorrect.", statusCode: 400);
-            user.MfaEnabled = false; user.MfaSecret = null;
+            var ok = user.MfaEnabled && (user.MfaMethod == MfaMethod.Email ? OneTimeCodes.Consume(user, body.Code, DateTimeOffset.UtcNow) : Totp.Verify(user.MfaSecret!, body.Code, DateTimeOffset.UtcNow));
+            if (!ok) return Results.Problem("The code is incorrect or has expired.", statusCode: 400);
+            user.MfaEnabled = false; user.MfaSecret = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
             audit.Record("auth.mfa.disabled", nameof(User), user.Id);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -189,7 +239,7 @@ public static class AuthEndpoints
             if (id == ctx.UserId) return Results.Problem("Use your own MFA settings to change your enrolment.", statusCode: 400);
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
             if (user.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
-            user.MfaEnabled = false; user.MfaSecret = null;
+            user.MfaEnabled = false; user.MfaSecret = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
             audit.Record("auth.mfa.reset", nameof(User), id, new { by = ctx.UserName });
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -198,7 +248,7 @@ public static class AuthEndpoints
         g.MapGet("/users", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
-            return Results.Ok(await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt }).ToListAsync(ct));
+            return Results.Ok(await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, mfaMethod = u.MfaEnabled ? u.MfaMethod.ToString() : null, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt }).ToListAsync(ct));
         }).RequireAuthorization();
 
         g.MapPost("/users", async (CreateUserRequest req, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService subs, CancellationToken ct) =>
@@ -297,5 +347,6 @@ public static class AuthEndpoints
 
     private static MeResponse Me(User u, Domain.Organisation.Tenant t, IConfiguration config, bool mfaSatisfied) =>
         new(u.Id, u.Email, u.DisplayName, t.Id, t.Name, u.EmployeeId, u.Roles, Permissions.ForRoles(u.Roles).Order().ToList(), u.LegalEntityIds,
-            u.MfaEnabled, config.GetValue("Auth:RequireMfaForPrivilegedRoles", true) && u.Roles.Intersect(Roles.Privileged).Any(), mfaSatisfied, u.MustChangePassword, t.Slug);
+            u.MfaEnabled, config.GetValue("Auth:RequireMfaForPrivilegedRoles", true) && u.Roles.Intersect(Roles.Privileged).Any(), mfaSatisfied, u.MustChangePassword, t.Slug,
+            MfaMethod: u.MfaEnabled ? u.MfaMethod.ToString() : null);
 }
