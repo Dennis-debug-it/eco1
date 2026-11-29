@@ -6,10 +6,10 @@ import { P, useAuth } from '../lib/auth'
 import { useLegalEntities } from '../lib/lookups'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tabs, PasswordInput } from '../components/ui'
 import { CustomerSupportAccess } from '../components/SupportAccess'
-import MfaEnrol from '../components/MfaEnrol'
+import MfaEnrol, { useCountdown } from '../components/MfaEnrol'
 import ChangePassword from '../components/ChangePassword'
 
-type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string }
+type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; mfaMethod?: 'Authenticator' | 'Email' | null; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string }
 type Notification = { id: string; channel: string; recipient: string; recipientName?: string; template: string; subject: string; status: string; attempts: number; sentAt?: string; lastError?: string; createdAt: string }
 const human = (r: string) => r.replace(/([A-Z])/g, ' $1').trim()
 
@@ -52,14 +52,23 @@ function TwoStep() {
   const { user, logout } = useAuth()
   const [code, setCode] = useState('')
   const disable = useMutation({ mutationFn: () => api.post('/api/payroll/auth/mfa/disable', { code }), onSuccess: logout })
+  const sendCode = useMutation({ mutationFn: () => api.post<{ sentTo: string; resendInSeconds: number }>('/api/payroll/auth/mfa/code'), onSuccess: r => resend.start(r.resendInSeconds) })
+  const resend = useCountdown()
   if (!user) return null
   if (!user.mfaEnabled) return <MfaEnrol />
+  const byEmail = user.mfaMethod === 'Email'
   return (
     <div className="card">
       <h2>Two-step verification <Badge status="Active">On</Badge></h2>
-      <p className="small">Sign-ins require a code from your authenticator app.{user.mfaRequired && ' Your role requires this; turning it off will block payroll access until you enrol again.'}</p>
-      <ErrorBox error={disable.error} />
-      <div className="toolbar"><input inputMode="numeric" maxLength={6} placeholder="Current code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} aria-label="Current code" /><button className="btn danger" disabled={code.length !== 6 || disable.isPending} onClick={() => disable.mutate()}>Turn off</button></div>
+      <p className="small">{byEmail ? <>Sign-ins require a code we email to <b>{user.email}</b>.</> : 'Sign-ins require a code from your authenticator app.'}
+        {user.mfaRequired && ' Your role requires this; turning it off will block payroll access until you set it up again.'}
+        {' '}To switch {byEmail ? 'to an authenticator app' : 'to codes by email'}, turn it off and set it up again.</p>
+      <ErrorBox error={disable.error ?? sendCode.error} />
+      {byEmail && <div className="toolbar">
+        <button className="btn sm" disabled={sendCode.isPending || resend.left > 0} onClick={() => sendCode.mutate()}>{resend.left > 0 ? `Email sent: another in ${resend.left} s` : sendCode.isSuccess ? 'Email another code' : 'Email me a code'}</button>
+        {sendCode.isSuccess && <span className="small muted">Sent to {sendCode.data.sentTo}.</span>}
+      </div>}
+      <div className="toolbar"><input inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder={byEmail ? 'Code from the email' : 'Current code'} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} aria-label="Current code" /><button className="btn danger" disabled={code.length !== 6 || disable.isPending} onClick={() => disable.mutate()}>Turn off</button></div>
     </div>
   )
 }
@@ -86,7 +95,7 @@ function Users() {
       <div className="grid c2">
         <div className="card"><h2>Users</h2><ErrorBox error={reset.error ?? unlock.error ?? resetPwd.error} />
           {resetPwd.data && <div className="alert info">Temporary password for {resetPwd.data.user.displayName}: <b className="mono">{resetPwd.data.temporaryPassword}</b>. Give it to them in person or by phone. It works once; they choose their own at sign-in. It won't be shown again.</div>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
-          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">On</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
+          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">{u.mfaMethod === 'Email' ? 'Email' : 'App'}</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
             <td className="actions">{u.id !== me?.id && <>
               <button className="btn sm" onClick={() => setEdit(u)}>Edit</button>
               {locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u.id)}>Unlock</button>}

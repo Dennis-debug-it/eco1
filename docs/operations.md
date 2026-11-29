@@ -135,6 +135,7 @@ Don't upgrade between payroll approval and payment. Upgrade after the run is fin
 - **Logs.** Logs go to stdout in JSON (Caddy) and in console format (the app). Read them with `docker compose logs --since 1h payroll`. Keep them for at least 90 days if you ship them elsewhere. They contain no salary figures, and sensitive identifiers are masked.
 - **Audit trail.** Use Reports & audit in the app. It covers sign-ins, failed sign-ins, lockouts, every payroll action, exports and personal-data access.
 - **Personal data breach.** Record it at once under Administration → Data protection → Breach register. The Data Commissioner must be notified within 72 hours of becoming aware, if the breach puts people at risk (DPA s.43). The register shows the deadline and won't close the breach until both notification decisions are recorded.
+- **Two-step verification by email.** People can choose an emailed code instead of an authenticator app (not operator accounts). Codes last 10 minutes, work once and can be resent after a minute; wrong codes count towards the lockout. They depend on outgoing email: if the email provider is down or `Notifications:Enabled` is off, those people can't sign in until an administrator resets their two-step verification (Settings → Users → Reset 2-step). SMS and voice-call codes will follow once a provider is set up.
 - **Locked-out users.** An administrator can unlock them or reset their password under Settings → Users.
 
 ## 8. Retention and erasure

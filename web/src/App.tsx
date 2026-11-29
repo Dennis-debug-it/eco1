@@ -89,7 +89,7 @@ export default function App() {
   )
   if (user.mustChangePassword) return <ChangePassword gate />
   if (user.mfaRequired && !user.mfaSatisfied) return user.mfaEnabled
-    ? <div className="login"><div className="card"><h2>Sign in again</h2><p className="small">Your session was started without a verification code. Sign out and sign in with your authenticator code.</p><button className="btn primary" onClick={logout}>Sign out</button></div></div>
+    ? <div className="login"><div className="card"><h2>Sign in again</h2><p className="small">Your session was started without a verification code. Sign out and sign in again with a verification code.</p><button className="btn primary" onClick={logout}>Sign out</button></div></div>
     : <MfaEnrol gate />
 
   const employeeOnly = user.roles.length === 1 && user.roles[0] === 'Employee'

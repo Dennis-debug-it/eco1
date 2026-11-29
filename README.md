@@ -109,7 +109,7 @@ The API migrates the database and, in Development, seeds a demo tenant. The web 
 | `auditor@demo.ecosys` | Auditor (read-only) |
 | `brian.mwangi@demo.ecosys` | Employee (self-service) |
 
-MFA is relaxed in Development; in any other environment privileged roles must enrol an authenticator app.
+MFA is relaxed in Development; in any other environment privileged roles must turn on two-step verification, with an authenticator app or a six-digit code by email (operator accounts: authenticator app only). Email codes need outgoing email working (`Notifications:*`).
 
 ## Configuration
 
@@ -126,7 +126,7 @@ Settings use standard ASP.NET Core configuration (appsettings, environment varia
 | `Auth:Mode` | `Local` or `Ecosys` |
 | `Auth:SigningKey` / `Issuer` / `Audience` | HS256 settings for `Local` mode |
 | `Auth:Authority` / `Audience` | OIDC settings for `Ecosys` mode |
-| `Auth:RequireMfaForPrivilegedRoles` | Enforce TOTP for admin, payroll admin, approver and finance roles (default `true`) |
+| `Auth:RequireMfaForPrivilegedRoles` | Require two-step verification (authenticator app or email code) for admin, payroll admin, approver and finance roles (default `true`) |
 | `Notifications:Provider` | `Log` (default) or `Ecosys` |
 | `Notifications:Ecosys:BaseUrl` / `ApiKey` | Ecosys Notifications endpoint and key |
 | `Cors:Origins` | Allowed browser origins when the SPA is hosted separately |

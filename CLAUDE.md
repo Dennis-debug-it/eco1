@@ -42,6 +42,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Only `IsSystem` (seeders, provisioning, background jobs) passes every check and skips separation of duties. No role does, not even `PlatformAdministrator`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
+- **Two-step verification** is `User.MfaMethod`: an authenticator app (`Totp`) or a one-time code sent by `OneTimeCodes` (email now; SMS and call will add an enum value and a channel there). Codes are stored only as a hash, used once, last 10 minutes, and wrong ones count towards the lockout. Operator accounts keep the authenticator app. A password reset asks for a second factor only with the authenticator method, because an emailed code would go to the same mailbox as the link.
 - **Sensitive fields** use `FieldEncryptor` converters. Mask them (`FieldEncryptor.Mask`) in logs, audit details and read-only views.
 - **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work.
 - **New settings fields** on JSON-mapped types (`PayrollSettings`) load as `default` for existing rows. Add a backfill migration and defensive defaults.

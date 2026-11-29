@@ -1,4 +1,4 @@
-export type Problem = { title?: string; detail?: string; status?: number; code?: string }
+export type Problem = { title?: string; detail?: string; status?: number; code?: string; method?: 'Authenticator' | 'Email'; sentTo?: string; resendInSeconds?: number }
 
 export class ApiError extends Error {
   constructor(public status: number, public problem: Problem) {
