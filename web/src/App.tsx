@@ -36,6 +36,7 @@ import OrganisationsPage from './pages/operator/Organisations'
 import OrganisationProfilePage from './pages/operator/OrganisationProfile'
 import SubscriptionsPage from './pages/operator/Subscriptions'
 import OperatorsPage from './pages/operator/Operators'
+import UsersLicencesPage from './pages/operator/UsersLicences'
 import { roleLabel } from './pages/operator/shared'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
@@ -93,6 +94,7 @@ export default function App() {
     { to: '/operator', label: 'Overview', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
+    { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
     { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
     { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
   ]
@@ -161,6 +163,7 @@ export default function App() {
           <Route path="/operator/organisations/:id" element={<OrganisationProfilePage />} />
           <Route path="/operator/subscriptions" element={<SubscriptionsPage />} />
           <Route path="/operator/operators" element={<OperatorsPage />} />
+          <Route path="/operator/users" element={<UsersLicencesPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />
