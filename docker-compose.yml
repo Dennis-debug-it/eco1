@@ -55,6 +55,15 @@ services:
       Saas__SellerAddress: ${SAAS_SELLER_ADDRESS:-}
       Saas__SupportEmail: ${SAAS_SUPPORT_EMAIL:-}
       Saas__PaymentInstructions: ${SAAS_PAYMENT_INSTRUCTIONS:-}
+      # M-Pesa (Safaricom Daraja): Paybill reports and payment prompts for subscription invoices.
+      Mpesa__Enabled: ${MPESA_ENABLED:-false}
+      Mpesa__Environment: ${MPESA_ENVIRONMENT:-sandbox}
+      Mpesa__ShortCode: ${MPESA_SHORT_CODE:-}
+      Mpesa__ConsumerKey: ${MPESA_CONSUMER_KEY:-}
+      Mpesa__ConsumerSecret: ${MPESA_CONSUMER_SECRET:-}
+      Mpesa__Passkey: ${MPESA_PASSKEY:-}
+      Mpesa__CallbackSecret: ${MPESA_CALLBACK_SECRET:-}
+      Mpesa__CallbackBaseUrl: ${MPESA_CALLBACK_BASE_URL:-}
       # The backup service's status file, shown under System monitoring. Read-only: the app never touches backups.
       Backup__StatusDirectory: /backups
       TZ: Africa/Nairobi

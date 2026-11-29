@@ -194,7 +194,21 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm payroll
 
 The billing cycle runs every 6 hours. **Run billing now** in the console runs it immediately. It is safe to run repeatedly and catches up after downtime.
 
-Payments are recorded by hand: M-Pesa or bank reconciliation is not automated yet. Check the Invoices tab (Unpaid) against your statements each week.
+**M-Pesa** is recorded by itself once it is set up (`MPESA_*` in `.env`):
+
+1. Get Daraja keys for the Paybill from Safaricom. For payment prompts, also get the Lipa na M-Pesa Online passkey.
+2. Set `MPESA_CALLBACK_SECRET` to a long random string and `MPESA_CALLBACK_BASE_URL` to the public address. Restart the app.
+3. In the console, go to Plans & subscriptions → M-Pesa → **Register callback addresses**. Do this once per short code, and again if the address changes.
+
+After that:
+
+- A Paybill payment whose account number is an invoice number is recorded against that invoice, and a receipt is issued.
+- Safaricom's retries of the same receipt are ignored.
+- Customers can also press **Pay with M-Pesa** on an unpaid invoice and approve the prompt on their phone.
+- A payment nobody could place (a wrong reference, or an invoice already paid) waits under M-Pesa → *Waiting to be matched*. Someone with billing rights matches it to an invoice. Any amount above the balance is flagged for a refund or credit by hand.
+- Only the masked phone number is kept.
+
+Bank transfers and cheques are still recorded by hand (Invoices → Record payment). Check the Invoices tab (Unpaid) against your statements each week.
 
 ### Operator roles
 

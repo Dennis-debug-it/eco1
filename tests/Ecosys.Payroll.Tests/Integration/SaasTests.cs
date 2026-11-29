@@ -23,7 +23,36 @@ public sealed class SaasFixture : PayrollApiFixture
         ["Saas:BillingJobEnabled"] = "false", // tests drive the billing cycle with chosen dates
         ["Saas:SignupAttemptsPerHour"] = "100000",
         ["Payroll:PortalUrl"] = "https://payroll.test",
+        ["Mpesa:Enabled"] = "true",
+        ["Mpesa:ShortCode"] = "600999",
+        ["Mpesa:CallbackSecret"] = "mpesa-test-secret",
+        ["Mpesa:CallbackBaseUrl"] = "https://payroll.test",
+        ["Usage:Enabled"] = "false", // tests take usage snapshots themselves
     };
+
+    /// <summary>Stands in for Safaricom: records each payment prompt and hands back an id.</summary>
+    public FakeMpesaClient Mpesa { get; } = new();
+
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureServices(s => s.AddSingleton<IMpesaClient>(Mpesa));
+    }
+}
+
+public sealed class FakeMpesaClient : IMpesaClient
+{
+    public List<(string Phone, int Amount, string Reference, string CheckoutId)> Prompts { get; } = [];
+    public int Registrations { get; private set; }
+
+    public Task<string> PromptAsync(string phone254, int amount, string accountReference, string description, CancellationToken ct)
+    {
+        var id = $"ws_CO_{Guid.NewGuid():N}";
+        lock (Prompts) Prompts.Add((phone254, amount, accountReference, id));
+        return Task.FromResult(id);
+    }
+
+    public Task RegisterPaybillUrlsAsync(CancellationToken ct) { Registrations++; return Task.CompletedTask; }
 }
 
 [Trait("Category", "Integration")]

@@ -166,6 +166,7 @@ api.MapAnnouncements();
 api.MapSupportTickets();
 app.MapPlatform();
 app.MapPublicApi();
+app.MapMpesa();
 
 // Static SPA (built React app copied into wwwroot in the container image).
 app.UseDefaultFiles();

@@ -85,6 +85,115 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.ToTable("api_call_counts", (string)null);
                 });
 
+            modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.MpesaTransaction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AccountReference")
+                        .HasColumnType("text")
+                        .HasColumnName("account_reference");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("amount");
+
+                    b.Property<string>("CheckoutRequestId")
+                        .HasColumnType("text")
+                        .HasColumnName("checkout_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<decimal>("Excess")
+                        .HasColumnType("numeric(18,4)")
+                        .HasColumnName("excess");
+
+                    b.Property<Guid?>("InvoiceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("invoice_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("MatchedByName")
+                        .HasColumnType("text")
+                        .HasColumnName("matched_by_name");
+
+                    b.Property<DateTimeOffset?>("PaidAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paid_at");
+
+                    b.Property<string>("PayerName")
+                        .HasColumnType("text")
+                        .HasColumnName("payer_name");
+
+                    b.Property<string>("PhoneMasked")
+                        .HasColumnType("text")
+                        .HasColumnName("phone_masked");
+
+                    b.Property<string>("Receipt")
+                        .HasColumnType("text")
+                        .HasColumnName("receipt");
+
+                    b.Property<string>("ResultDescription")
+                        .HasColumnType("text")
+                        .HasColumnName("result_description");
+
+                    b.Property<string>("ShortCode")
+                        .HasColumnType("text")
+                        .HasColumnName("short_code");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_mpesa_transactions");
+
+                    b.HasIndex("CheckoutRequestId")
+                        .HasDatabaseName("ix_mpesa_transactions_checkout_request_id");
+
+                    b.HasIndex("Receipt")
+                        .IsUnique()
+                        .HasDatabaseName("ix_mpesa_transactions_receipt")
+                        .HasFilter("receipt IS NOT NULL");
+
+                    b.HasIndex("Status", "CreatedAt")
+                        .HasDatabaseName("ix_mpesa_transactions_status_created_at");
+
+                    b.ToTable("mpesa_transactions", (string)null);
+                });
+
             modelBuilder.Entity("Ecosys.Payroll.Domain.Billing.Plan", b =>
                 {
                     b.Property<Guid>("Id")

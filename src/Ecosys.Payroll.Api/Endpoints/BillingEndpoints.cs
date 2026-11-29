@@ -27,6 +27,7 @@ public static class BillingEndpoints
     {
         var g = api.MapGroup("/billing").RequireAuthorization();
         g.MapCustomerReceipts();
+        g.MapCustomerMpesa();
 
         // Drives the banner and which modules the app shows. No amounts.
         g.MapGet("/status", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PlatformSettingsService settings, PayrollDbContext db, CancellationToken ct) =>
@@ -46,7 +47,7 @@ public static class BillingEndpoints
             });
         });
 
-        g.MapGet("", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PayrollDbContext db, CancellationToken ct) =>
+        g.MapGet("", async (ITenantContext ctx, SaasOptions options, SubscriptionService subs, PayrollDbContext db, MpesaOptions mpesa, CancellationToken ct) =>
         {
             ctx.Require(Permissions.BillingManage);
             var sub = await subs.RequireOwnAsync(ct);
@@ -69,6 +70,7 @@ public static class BillingEndpoints
                 payments = payments.Select(p => new { p.Id, p.InvoiceId, p.Amount, p.Method, p.Reference, p.ReceivedAt }),
                 plans = plans.Select(PlanView),
                 paymentInstructions = options.PaymentInstructions, vatRate = options.VatRate, supportEmail = options.SupportEmail,
+                mpesa = new { enabled = mpesa.Configured, paybill = mpesa.Configured ? mpesa.ShortCode : null },
             });
         });
 

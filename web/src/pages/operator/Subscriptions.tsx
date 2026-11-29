@@ -9,7 +9,7 @@ import { usePlans, type InvoiceRow } from './shared'
 
 export default function SubscriptionsPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'subscriptions' | 'invoices' | 'plans'>('subscriptions')
+  const [tab, setTab] = useState<'subscriptions' | 'invoices' | 'mpesa' | 'plans'>('subscriptions')
   const qc = useQueryClient()
   const run = useMutation({ mutationFn: () => api.post<Record<string, number>>('/api/platform/billing/run'), onSuccess: () => qc.invalidateQueries() })
   return (
@@ -19,9 +19,10 @@ export default function SubscriptionsPage() {
       </PageHead>
       <ErrorBox error={run.error} />
       {run.data && <div className="alert ok">Billing run: {Object.entries(run.data).map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()} ${v}`).join(', ')}.</div>}
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'subscriptions', label: 'Subscriptions' }, { id: 'invoices', label: 'Invoices' }, { id: 'plans', label: 'Plans & prices' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'subscriptions', label: 'Subscriptions' }, { id: 'invoices', label: 'Invoices' }, { id: 'mpesa', label: 'M-Pesa' }, { id: 'plans', label: 'Plans & prices' }]} />
       {tab === 'subscriptions' && <SubscriptionList />}
       {tab === 'invoices' && <Invoices />}
+      {tab === 'mpesa' && <Mpesa />}
       {tab === 'plans' && <Plans />}
     </>
   )
@@ -57,6 +58,72 @@ function Invoices() {
       {voiding && <ReasonDialog title={`Void ${voiding.number}`} label="Reason" required danger confirmLabel="Void invoice" onClose={() => setVoiding(null)}
         onConfirm={async reason => { await api.post(`/api/platform/invoices/${voiding.id}/void`, { reason }); refresh() }} />}
     </div>
+  )
+}
+
+type MpesaRow = {
+  id: string; kind: 'Paybill' | 'PhonePrompt'; status: 'Pending' | 'Matched' | 'Unmatched' | 'Failed'; receipt?: string; amount: number; excess?: number; accountReference?: string
+  phoneMasked?: string; payerName?: string; paidAt?: string; createdAt: string; resultDescription?: string; matchedByName?: string; organisation?: string
+}
+type MpesaView = { enabled: boolean; paybill?: string; environment: string; transactions: MpesaRow[] }
+
+/** Payments Safaricom reported: matched to invoices by number, or waiting for someone to place them. */
+function Mpesa() {
+  const { can } = useAuth()
+  const qc = useQueryClient()
+  const [status, setStatus] = useState('Unmatched')
+  const [matching, setMatching] = useState<MpesaRow | null>(null)
+  const q = useQuery({ queryKey: ['platform-mpesa', status], queryFn: () => api.get<MpesaView>(`/api/platform/mpesa?status=${status}`) })
+  const register = useMutation({ mutationFn: () => api.post('/api/platform/mpesa/register-urls') })
+  const v = q.data
+  return (
+    <div className="card">
+      <ErrorBox error={q.error ?? register.error} />
+      {v && !v.enabled && <div className="alert info">M-Pesa isn't set up on this server. Set <span className="mono">Mpesa__Enabled</span>, the short code, the Daraja keys, a callback secret and the public address in the server configuration (see docs/operations.md).</div>}
+      {v?.enabled && <p className="small muted" style={{ marginTop: 0 }}>
+        Paybill <b className="mono">{v.paybill}</b> ({v.environment}). Payments quoting an invoice number are recorded by themselves; the rest wait here.{' '}
+        {can(PP.ConfigManage) && <button className="btn sm" disabled={register.isPending} onClick={() => { if (confirm('Tell Safaricom where to report payments to this Paybill? Needed once, and again if the server address changes.')) register.mutate() }}>Register callback addresses</button>}
+        {register.isSuccess && <> <Badge status="Active">Registered</Badge></>}
+      </p>}
+      <div className="toolbar"><select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status">
+        <option value="Unmatched">Waiting to be matched</option><option value="Matched">Matched</option><option value="Pending">Prompts in progress</option><option value="Failed">Failed prompts</option><option value="">All</option>
+      </select></div>
+      {q.isLoading ? <Loading /> : !v?.transactions.length ? <Empty>{status === 'Unmatched' ? 'Nothing waiting: every payment found its invoice.' : 'No M-Pesa payments.'}</Empty> : <div className="table-wrap"><table>
+        <thead><tr><th>When</th><th>Receipt</th><th>Paid by</th><th>Reference given</th><th className="num">Amount</th><th>Organisation</th><th>Status</th><th /></tr></thead>
+        <tbody>{v.transactions.map(t => <tr key={t.id}>
+          <td>{fmt.dateTime(t.paidAt ?? t.createdAt)}<div className="small muted">{t.kind === 'Paybill' ? 'Paybill' : 'Phone prompt'}</div></td>
+          <td className="mono">{t.receipt ?? '—'}</td><td>{t.payerName ?? ''}<div className="mono small muted">{t.phoneMasked}</div></td>
+          <td className="mono">{t.accountReference ?? '—'}</td>
+          <td className="num">{fmt.money(t.amount)}{t.excess ? <div className="small"><Badge status="Warning">{fmt.money(t.excess)} extra</Badge></div> : null}</td>
+          <td>{t.organisation ?? '—'}</td>
+          <td><Badge status={t.status === 'Matched' ? 'Paid' : t.status === 'Unmatched' ? 'Warning' : t.status === 'Failed' ? 'Error' : 'Pending'}>{t.status}</Badge>
+            {t.resultDescription && <div className="small muted">{t.resultDescription}</div>}{t.matchedByName && <div className="small muted">Matched by {t.matchedByName}</div>}</td>
+          <td>{t.status === 'Unmatched' && can(PP.BillingManage) && <button className="btn sm primary" onClick={() => setMatching(t)}>Match to invoice</button>}</td>
+        </tr>)}</tbody>
+      </table></div>}
+      {matching && <MatchDialog tx={matching} onClose={() => { setMatching(null); qc.invalidateQueries({ queryKey: ['platform-mpesa'] }); qc.invalidateQueries({ queryKey: ['platform-invoices'] }) }} />}
+    </div>
+  )
+}
+
+function MatchDialog({ tx, onClose }: { tx: MpesaRow; onClose: () => void }) {
+  const [invoiceId, setInvoiceId] = useState('')
+  const open = useQuery({ queryKey: ['platform-invoices', 'Open'], queryFn: () => api.get<InvoiceRow[]>('/api/platform/invoices?status=Open') })
+  const match = useMutation({ mutationFn: () => api.post(`/api/platform/mpesa/${tx.id}/match`, { invoiceId }), onSuccess: onClose })
+  const chosen = open.data?.find(i => i.id === invoiceId)
+  return (
+    <Modal title={`Match ${tx.receipt}`} onClose={onClose}>
+      <p className="small">{fmt.money(tx.amount)} from {tx.payerName ?? 'the payer'} ({tx.phoneMasked}), reference "{tx.accountReference ?? ''}". Check with the customer if unsure; a match records the payment on their invoice.</p>
+      <form onSubmit={e => { e.preventDefault(); match.mutate() }}>
+        <ErrorBox error={open.error ?? match.error} />
+        <Field label="Unpaid invoice"><select value={invoiceId} onChange={e => setInvoiceId(e.target.value)} required>
+          <option value="">Choose…</option>
+          {open.data?.map(i => <option key={i.id} value={i.id}>{i.number}, {i.tenant}: {fmt.money(i.balance, i.currency)} due</option>)}
+        </select></Field>
+        {chosen && tx.amount > chosen.balance && <div className="alert warn">That is {fmt.money(tx.amount - chosen.balance, chosen.currency)} more than the balance. The rest is noted for a refund or credit by hand.</div>}
+        <button className="btn primary" disabled={match.isPending || !invoiceId}>Record against this invoice</button>
+      </form>
+    </Modal>
   )
 }
 

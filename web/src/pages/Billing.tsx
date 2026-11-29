@@ -15,6 +15,7 @@ type Billing = {
   payments: { id: string; invoiceId: string; amount: number; method: string; reference: string; receivedAt: string }[]
   plans: PlanView[]
   paymentInstructions: string; vatRate: number; supportEmail?: string
+  mpesa?: { enabled: boolean; paybill?: string | null }
 }
 
 export default function BillingPage() {
@@ -23,6 +24,7 @@ export default function BillingPage() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['billing-status'] }) }
   const [details, setDetails] = useState(false)
   const [cancel, setCancel] = useState(false)
+  const [mpesa, setMpesa] = useState<Invoice | null>(null)
   const changePlan = useMutation({ mutationFn: (planCode: string) => api.post('/api/payroll/billing/plan', { planCode }), onSuccess: refresh })
   const resume = useMutation({ mutationFn: () => api.post('/api/payroll/billing/resume'), onSuccess: refresh })
   const interval = useMutation({ mutationFn: (i: Interval) => api.post<{ effectiveFrom?: string }>('/api/payroll/billing/interval', { interval: i }), onSuccess: refresh })
@@ -122,7 +124,10 @@ export default function BillingPage() {
               <td className="mono">{i.number}</td><td>{fmt.date(i.periodStart)} – {fmt.date(i.periodEnd)}</td><td>{fmt.date(i.issuedOn)}</td><td>{fmt.date(i.dueOn)}</td>
               <td className="num">{i.billableEmployees}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{i.balance ? fmt.money(i.balance, i.currency) : '—'}</td>
               <td>{i.overdue ? <Badge status="Error">Overdue</Badge> : <Badge status={i.status} />}</td>
-              <td><button className="btn sm" onClick={() => api.download(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button></td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {b.mpesa?.enabled && i.status === 'Open' && i.balance > 0 && <><button className="btn sm primary" onClick={() => setMpesa(i)}>Pay with M-Pesa</button>{' '}</>}
+                <button className="btn sm" onClick={() => api.download(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button>
+              </td>
             </tr>)}</tbody>
           </table></div>
         )}
@@ -138,15 +143,52 @@ export default function BillingPage() {
           </table></div>
         </>}
         <h3>How to pay</h3>
+        {b.mpesa?.enabled && b.mpesa.paybill && <p className="small">M-Pesa Paybill <b className="mono">{b.mpesa.paybill}</b>, account number: the invoice number. Payments show here within a minute, or use <i>Pay with M-Pesa</i> to get a prompt on your phone.</p>}
         <p className="small">{b.paymentInstructions} Use the invoice number as the reference.{b.supportEmail && <> Questions: <a href={`mailto:${b.supportEmail}`}>{b.supportEmail}</a>.</>}</p>
       </div>
 
+      {mpesa && <MpesaDialog inv={mpesa} onClose={() => { setMpesa(null); refresh() }} />}
       {details && <Modal title="Billing details" onClose={() => setDetails(false)}><ActivateForm b={b} onDone={() => { setDetails(false); refresh() }} embedded /></Modal>}
       {cancel && <ReasonDialog title="Cancel subscription" label="Why are you leaving? (optional)" danger confirmLabel="Cancel subscription" onClose={() => setCancel(false)}
         onConfirm={async (reason: string) => { await api.post('/api/payroll/billing/cancel', { reason }); setCancel(false); refresh() }}>
         <p className="small">{s.status === 'Trialing' ? 'Your trial ends now and the account becomes read-only.' : `You keep full access until ${fmt.date(s.currentPeriodEnd)}, and receive a final invoice for this period. After that the account is read-only.`} Nothing is deleted; you can export your records or reactivate at any time.</p>
       </ReasonDialog>}
     </>
+  )
+}
+
+type MpesaStatus = { id: string; status: 'Pending' | 'Matched' | 'Unmatched' | 'Failed'; receipt?: string; amount: number; resultDescription?: string }
+
+/** Sends a payment prompt to the phone, then checks every few seconds until Safaricom reports back. */
+function MpesaDialog({ inv, onClose }: { inv: Invoice; onClose: () => void }) {
+  const [phone, setPhone] = useState('')
+  const start = useMutation({ mutationFn: () => api.post<{ id: string; amount: number; phoneMasked?: string }>(`/api/payroll/billing/invoices/${inv.id}/mpesa`, { phone }) })
+  const id = start.data?.id
+  const status = useQuery({
+    queryKey: ['mpesa', id], enabled: !!id,
+    queryFn: () => api.get<MpesaStatus>(`/api/payroll/billing/mpesa/${id}`),
+    refetchInterval: q => (q.state.data && q.state.data.status !== 'Pending') ? false : 3000,
+  })
+  const st = status.data?.status
+  return (
+    <Modal title={`Pay ${inv.number} with M-Pesa`} onClose={onClose}>
+      {!id ? <form onSubmit={e => { e.preventDefault(); start.mutate() }}>
+        <p className="small">{fmt.money(Math.ceil(inv.balance), inv.currency)} to pay. We send a prompt to the phone; the payer enters their M-Pesa PIN there.</p>
+        <ErrorBox error={start.error} />
+        <Field label="M-Pesa phone number"><input value={phone} onChange={e => setPhone(e.target.value)} placeholder="0712 345 678" inputMode="tel" autoFocus required /></Field>
+        <button className="btn primary" disabled={start.isPending}>{start.isPending ? 'Sending…' : 'Send payment prompt'}</button>
+      </form> : <>
+        <ErrorBox error={status.error} />
+        {(!st || st === 'Pending') && <p>Prompt sent to {start.data!.phoneMasked}. Enter your M-Pesa PIN on the phone to pay {fmt.money(start.data!.amount, inv.currency)}. Waiting for Safaricom…</p>}
+        {st === 'Matched' && <div className="alert ok">Paid. M-Pesa receipt <span className="mono">{status.data!.receipt}</span>. A receipt is under Payments received.</div>}
+        {st === 'Failed' && <div className="alert danger">Not paid: {status.data!.resultDescription ?? 'the prompt was cancelled or timed out'}. Nothing was charged.</div>}
+        {st === 'Unmatched' && <div className="alert warn">Safaricom received the payment ({status.data!.receipt}) but it couldn't be applied: {status.data!.resultDescription} Our team will sort it out.</div>}
+        <div className="actions">
+          {st === 'Failed' && <button className="btn primary" onClick={() => start.reset()}>Try again</button>}
+          <button className="btn" onClick={onClose}>{st === 'Pending' || !st ? 'Close (keep waiting in the background)' : 'Close'}</button>
+        </div>
+      </>}
+    </Modal>
   )
 }
 
