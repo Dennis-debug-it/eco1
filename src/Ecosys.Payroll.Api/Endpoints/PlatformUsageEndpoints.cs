@@ -1,7 +1,10 @@
 using Ecosys.Payroll.Api.Infrastructure;
+using Ecosys.Payroll.Domain.Billing;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Infrastructure.Persistence;
+using Ecosys.Payroll.Infrastructure.Security;
+using Ecosys.Payroll.Infrastructure.Seed;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
 using Microsoft.EntityFrameworkCore;
 
@@ -44,6 +47,48 @@ public static partial class PlatformEndpoints
             await CustomerAsync(db, id, ct);
             var from = BusinessClock.Today().AddDays(-Math.Clamp(days ?? 90, 7, 730) + 1);
             return Results.Ok(await db.TenantUsageSnapshots.Where(s => s.TenantId == id && s.Day >= from).OrderBy(s => s.Day).AsNoTracking().ToListAsync(ct));
+        }).Need(PlatformPermissions.TenantsRead);
+
+        // Subscription analytics: churn, cohorts, trial conversion and revenue per customer. Counts for anyone who reads
+        // organisations; revenue only with platform.billing.read.
+        g.MapGet("/analytics", async (int? months, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            var money = ctx.Has(PlatformPermissions.BillingRead);
+            var window = Math.Clamp(months ?? 12, 3, 36);
+            var today = BusinessClock.Today();
+            var plans = await db.Plans.IgnoreQueryFilters().ToDictionaryAsync(p => p.Id, ct);
+            var headcounts = await Headcounts(db, ct);
+            var tenants = await db.Tenants.Where(t => t.Slug != PlatformAdminProvisioner.PlatformSlug).ToDictionaryAsync(t => t.Id, ct);
+            var subs = await db.Subscriptions.AsNoTracking().ToListAsync(ct);
+            var customers = subs.Where(s => tenants.ContainsKey(s.TenantId)).Select(s =>
+            {
+                var paying = !s.InTrialStage && s.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue;
+                var tenant = tenants[s.TenantId];
+                return new AnalyticsCustomer(s.TenantId, tenant.Name, plans[s.PlanId].Name, DateOnly.FromDateTime(BusinessClock.ToLocal(tenant.CreatedAt).DateTime), s.TrialEndsOn,
+                    s.InTrialStage && s.Status == SubscriptionStatus.Trialing, paying,
+                    paying ? InvoiceCalculator.MonthlyRecurring(plans[s.PlanId], headcounts.GetValueOrDefault(s.TenantId), s.Interval) : 0m,
+                    tenant.IsArchived ? "Archived" : s.Status.ToString(),
+                    s.Status == SubscriptionStatus.Cancelled && s.CancelledAt is { } c ? DateOnly.FromDateTime(BusinessClock.ToLocal(c).DateTime) : null, s.CancellationReason);
+            }).ToList();
+            var invoices = await db.SubscriptionInvoices.Where(i => i.Status != InvoiceStatus.Void)
+                .Select(i => new AnalyticsInvoice(i.TenantId, i.Kind, i.PeriodStart, i.PeriodEnd, i.Subtotal)).ToListAsync(ct);
+            var a = SaasAnalytics.Build(invoices, customers, today, window);
+            decimal? M(decimal v) => money ? v : null;
+            return Results.Ok(new
+            {
+                months = window, money, currency = plans.Values.FirstOrDefault()?.Currency ?? "KES",
+                series = a.Months.Select(m => new
+                {
+                    month = m.Month, m.Provisional, m.Paying, m.New, m.Reactivated, m.Churned, m.SignUps, m.TrialConversions, m.LogoChurnPercent,
+                    mrr = M(m.Mrr), newMrr = M(m.NewMrr), expansionMrr = M(m.ExpansionMrr), contractionMrr = M(m.ContractionMrr),
+                    churnedMrr = M(m.ChurnedMrr), reactivatedMrr = M(m.ReactivatedMrr), revenueChurnPercent = money ? m.RevenueChurnPercent : null,
+                }),
+                trials = a.Trials, a.TrialConversionPercent,
+                cohorts = a.Cohorts.Select(c => new { cohort = c.Cohort, c.Size, c.Retained, startingMrr = M(c.StartingMrr), revenueRetained = money ? c.RevenueRetained : null }),
+                // Revenue per customer is money from end to end: without billing.read there is nothing left to show.
+                customers = money ? a.Customers.Take(50) : null,
+                arpa = M(a.Arpa), a.CancellationReasons,
+            });
         }).Need(PlatformPermissions.TenantsRead);
 
         // The job does this every hour; this is for when you want today's figures now.

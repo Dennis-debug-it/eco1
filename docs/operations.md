@@ -210,6 +210,15 @@ After that:
 
 Bank transfers and cheques are still recorded by hand (Invoices → Record payment). Check the Invoices tab (Unpaid) against your statements each week.
 
+**Revenue & retention** (Usage & analytics) rebuilds monthly recurring revenue from invoices, ex VAT. A quarterly or annual invoice is spread over its months. Months not invoiced yet (billing is in arrears) use today's prices and show as *so far*. From that it shows:
+
+- new, growing, shrinking, lost and returning revenue, and churn by organisations and by revenue
+- retention by cohort (the month an organisation first paid)
+- trial conversion by sign-up month
+- the reasons customers gave for leaving
+
+Operations staff see the counts; revenue needs billing access.
+
 ### Operator roles
 
 Operators sign in to the `platform` organisation. There are three roles, and the API enforces them:

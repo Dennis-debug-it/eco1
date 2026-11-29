@@ -3,13 +3,25 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
-import { BarChart, Empty, ErrorBox, Loading, PageHead } from '../../components/ui'
+import { BarChart, Empty, ErrorBox, Loading, PageHead, Tabs } from '../../components/ui'
+import { Analytics } from './Analytics'
 
 type Point = { day: string; employees: number; staffUsers: number; selfServiceUsers: number; apiCalls: number; messages: number; payrollRuns: number; storageBytes: number; webhooks: number }
 type Org = { tenantId: string; name: string; slug: string; employees: number; employeesChange: number; staffUsers: number; selfServiceUsers: number; activeUsers30d: number; storageBytes: number; apiCalls: number; emails: number; sms: number; whatsApp: number; payrollRuns: number; webhooks: number }
 const size = (b: number) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`
 
 export default function UsagePage() {
+  const [tab, setTab] = useState<'usage' | 'analytics'>('usage')
+  return (
+    <>
+      <PageHead title="Usage & analytics" sub={tab === 'usage' ? 'Daily usage per organisation, from snapshots taken every hour. Counts only.' : 'Paying organisations, churn, cohorts and trials, rebuilt from invoices.'} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'usage', label: 'Usage' }, { id: 'analytics', label: 'Revenue & retention' }]} />
+      {tab === 'usage' ? <Usage /> : <Analytics />}
+    </>
+  )
+}
+
+function Usage() {
   const { can } = useAuth()
   const qc = useQueryClient()
   const [days, setDays] = useState(30)
@@ -25,10 +37,10 @@ export default function UsagePage() {
   }
   return (
     <>
-      <PageHead title="Usage & analytics" sub="Daily usage per organisation, from snapshots taken every hour. Counts only.">
+      <div className="toolbar">
         <select value={days} onChange={e => setDays(Number(e.target.value))} aria-label="Period"><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>12 months</option></select>
         {can(PP.MonitorRead) && <button className="btn" disabled={refresh.isPending} onClick={() => refresh.mutate()}>Refresh now</button>}
-      </PageHead>
+      </div>
       <ErrorBox error={q.error ?? refresh.error} />
       {q.isLoading ? <Loading /> : !s.length ? <Empty>No usage recorded yet. The first snapshot is taken within an hour of starting; use Refresh now to take one at once.</Empty> : <>
         <div className="grid c2">

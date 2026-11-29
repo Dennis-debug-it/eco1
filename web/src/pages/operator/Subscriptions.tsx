@@ -79,7 +79,7 @@ function Mpesa() {
   return (
     <div className="card">
       <ErrorBox error={q.error ?? register.error} />
-      {v && !v.enabled && <div className="alert info">M-Pesa isn't set up on this server. Set <span className="mono">Mpesa__Enabled</span>, the short code, the Daraja keys, a callback secret and the public address in the server configuration (see docs/operations.md).</div>}
+      {v && !v.enabled && <div className="alert info">M-Pesa isn't set up on this server. Fill in the <span className="mono">MPESA_*</span> settings in the server's <span className="mono">.env</span> (short code, Daraja keys, callback secret, public address) and restart; docs/operations.md has the steps.</div>}
       {v?.enabled && <p className="small muted" style={{ marginTop: 0 }}>
         Paybill <b className="mono">{v.paybill}</b> ({v.environment}). Payments quoting an invoice number are recorded by themselves; the rest wait here.{' '}
         {can(PP.ConfigManage) && <button className="btn sm" disabled={register.isPending} onClick={() => { if (confirm('Tell Safaricom where to report payments to this Paybill? Needed once, and again if the server address changes.')) register.mutate() }}>Register callback addresses</button>}
