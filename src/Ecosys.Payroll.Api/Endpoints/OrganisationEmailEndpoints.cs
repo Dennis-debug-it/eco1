@@ -25,6 +25,12 @@ public static class OrganisationEmailEndpoints
     {
         var g = api.MapGroup("/organisation/email").RequireAuthorization();
 
+        // The organisation's logo for its workspace header: anyone signed in to it, employees included. None: 204.
+        api.MapGet("/organisation/logo", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+            await OrganisationMark.FindAsync(db, ctx.RequireTenant(), ct) is { Logo: { Length: > 0 } logo } mark
+                ? Results.File(logo, mark.ContentType ?? "image/png")
+                : Results.NoContent()).RequireAuthorization();
+
         g.MapGet("", async (ITenantContext ctx, PayrollDbContext db, PlatformSettingsService platform, IConfiguration config, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);

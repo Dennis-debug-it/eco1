@@ -27,15 +27,40 @@ public sealed record EmailLook(string Heading, string Colour, byte[]? Logo, stri
         if (RoutingNotificationSender.PlatformOnly(template) || tenant is null || tenant.Slug == PlatformAdminProvisioner.PlatformSlug)
             return Ecosys(brand, settings.Current());
         var sender = await db.TenantEmailSettings.AsNoTracking().Where(s => s.TenantId == tenantId).Select(s => s.FromName).FirstOrDefaultAsync(ct);
-        var colour = await db.Letterheads.AsNoTracking().Where(l => l.TenantId == tenantId && l.BrandColour != null).Select(l => l.BrandColour).FirstOrDefaultAsync(ct);
-        return new EmailLook(sender ?? tenant.Name, Hex(colour) ?? ecosysColour, null, null, $"Sent by {sender ?? tenant.Name} through Ecosys Payroll.");
+        var mark = await OrganisationMark.FindAsync(db, tenantId, ct);
+        // The logo travels inside every email, so a very large one is left out and the name shown instead.
+        var logo = mark?.Logo is { Length: > 0 and <= MaxEmailLogoBytes } l ? l : null;
+        return new EmailLook(sender ?? tenant.Name, Hex(mark?.Colour) ?? ecosysColour, logo, null, $"Sent by {sender ?? tenant.Name} through Ecosys Payroll.");
     }
+
+    public const int MaxEmailLogoBytes = 512 * 1024;
 
     public static EmailLook Ecosys(PlatformBrand? brand, SaasOptions seller) =>
         new(seller.SellerName, Hex(brand?.BrandColour) ?? DefaultColour, brand?.Logo is { Length: > 0 } l ? l : null, brand?.FooterText, null);
 
     /// <summary>Only a well-formed #RRGGBB reaches the HTML.</summary>
     public static string? Hex(string? colour) => PdfColor.FromHex(colour) is null ? null : "#" + colour!.Trim().TrimStart('#').ToUpperInvariant();
+}
+
+/// <summary>
+/// An organisation's logo and brand colour, from its letterhead: its oldest active company with a logo (an organisation
+/// with several companies shows its main one), else the first letterhead with a colour. Used on its emails and in its
+/// workspace.
+/// </summary>
+public sealed record OrganisationMark(byte[]? Logo, string? ContentType, string? Colour, Guid? LogoFileId)
+{
+    public static async Task<OrganisationMark?> FindAsync(PayrollDbContext db, Guid tenantId, CancellationToken ct)
+    {
+        var heads = await db.Letterheads.AsNoTracking().Where(l => l.TenantId == tenantId)
+            .Join(db.LegalEntities.Where(e => e.IsActive), l => l.LegalEntityId, e => e.Id, (l, e) => new { l.LogoFileId, l.BrandColour, e.CreatedAt })
+            .OrderBy(x => x.CreatedAt).ToListAsync(ct);
+        if (heads.Count == 0) return null;
+        var withLogo = heads.FirstOrDefault(h => h.LogoFileId != null);
+        var colour = (withLogo?.BrandColour is { } c ? c : null) ?? heads.Select(h => h.BrandColour).FirstOrDefault(x => x != null);
+        if (withLogo?.LogoFileId is not { } fileId) return new OrganisationMark(null, null, colour, null);
+        var file = await db.StoredFiles.AsNoTracking().Where(f => f.Id == fileId && f.TenantId == tenantId).Select(f => new { f.Content, f.ContentType }).FirstOrDefaultAsync(ct);
+        return new OrganisationMark(file?.Content, file?.ContentType, colour, file is null ? null : fileId);
+    }
 }
 
 /// <summary>

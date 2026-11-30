@@ -87,4 +87,28 @@ public partial class SaasTests
         Assert.Equal(HttpStatusCode.NoContent, (await customer.DeleteAsync($"{B}/organisation/email/templates/payslip.issued")).StatusCode);
         Assert.Equal("Your December 2026 payslip is ready", templates.Render("payslip.issued", tenantId, "Joy Achieng", values).Subject);
     }
+
+    [Fact]
+    public async Task The_organisations_logo_heads_its_workspace_and_its_emails()
+    {
+        var (customer, _, tenantId) = await SignUpAsync("Logo Mark Ltd");
+        var (other, _, _) = await SignUpAsync("No Logo Ltd");
+        Assert.Equal(HttpStatusCode.NoContent, (await customer.GetAsync($"{B}/organisation/logo")).StatusCode);
+
+        var entityId = await app.WithDbAsync(tenantId, db => db.LegalEntities.Select(e => e.Id).FirstAsync());
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        using (var form = new MultipartFormDataContent { { new ByteArrayContent(png), "file", "logo.png" } })
+            Assert.True((await customer.PostAsync($"{B}/organisation/legal-entities/{entityId}/letterhead/logo", form)).IsSuccessStatusCode);
+
+        var logo = await customer.GetAsync($"{B}/organisation/logo");
+        Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
+        Assert.Equal(png, await logo.Content.ReadAsByteArrayAsync());
+        Assert.Equal(HttpStatusCode.NoContent, (await other.GetAsync($"{B}/organisation/logo")).StatusCode); // never another organisation's
+
+        // Its emails to its people carry it; Ecosys's security emails to them carry Ecosys's letterhead instead.
+        var preview = await customer.PostJson($"{B}/organisation/email/templates/payslip.issued/preview", new { });
+        Assert.Contains("data:image/png;base64," + Convert.ToBase64String(png), preview["html"].Str());
+        var look = await app.WithDbAsync(null, db => EmailLook.ForAsync(db, app.Services.GetRequiredService<Infrastructure.Services.Saas.PlatformSettingsService>(), tenantId, "auth.mfa.code", default));
+        Assert.NotEqual(png, look.Logo);
+    }
 }

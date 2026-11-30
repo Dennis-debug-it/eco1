@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, tokenStore } from '../lib/api'
 import type { LegalEntity } from '../lib/types'
 import { ErrorBox, Field, Loading, Modal, UploadButton } from './ui'
+import { useRefreshOrganisationLogo } from './OrganisationBrand'
 
 type Settings = { layout: 'Standard' | 'HeaderImage'; brandColour?: string | null; tagline?: string | null; website?: string | null; postalAddress?: string | null; footerText?: string | null; showRegistrationDetails: boolean; hasLogo: boolean; hasHeader: boolean }
 
@@ -32,7 +33,8 @@ export default function LetterheadDialog({ entity, onClose }: { entity: LegalEnt
   useEffect(() => { if (q.data) setF(x => x ? { ...x, hasLogo: q.data.hasLogo, hasHeader: q.data.hasHeader, layout: q.data.hasHeader && !x.hasHeader ? 'HeaderImage' : q.data.hasHeader ? x.layout : 'Standard' } : q.data) }, [q.data])
   const logo = useAuthImage(f?.hasLogo ? `${base}/logo` : null, version)
   const header = useAuthImage(f?.hasHeader ? `${base}/header` : null, version)
-  const refresh = () => { setVersion(v => v + 1); qc.invalidateQueries({ queryKey: ['letterhead', entity.id] }) }
+  const refreshLogo = useRefreshOrganisationLogo()
+  const refresh = () => { setVersion(v => v + 1); qc.invalidateQueries({ queryKey: ['letterhead', entity.id] }); refreshLogo() }
   const save = useMutation({
     mutationFn: () => api.put(base, { layout: f!.layout, brandColour: f!.brandColour || null, tagline: f!.tagline || null, website: f!.website || null, postalAddress: f!.postalAddress || null, footerText: f!.footerText || null, showRegistrationDetails: f!.showRegistrationDetails }),
     onSuccess: refresh,

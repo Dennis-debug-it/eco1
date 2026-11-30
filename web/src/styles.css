@@ -284,3 +284,12 @@ a.org-name:hover { color: var(--primary); }
 .tpl-text { white-space: pre-wrap; font-size: 12px; background: var(--surface-2); padding: 8px; border-radius: 6px; }
 @media (max-width: 1280px) { .tpl-editor { grid-template-columns: 1fr; } }
 @media (max-width: 800px) { .tpl { grid-template-columns: 1fr; } .tpl-list { position: static; max-height: 260px; } }
+
+/* The organisation's own logo heading its workspace */
+.brand .org-logo { max-height: 36px; max-width: 96px; object-fit: contain; flex: none; border-radius: 4px; }
+.brand .org-name { min-width: 0; flex: 1; overflow-wrap: anywhere; line-height: 1.25; }
+/* In the menu the logo gets its own row, the organisation's name (and the pin) below it. */
+.sidebar .brand:has(.org-logo) { flex-wrap: wrap; row-gap: 8px; }
+.sidebar .brand .org-logo { flex-basis: 100%; width: 100%; max-width: 100%; max-height: 44px; object-position: left center; }
+.topbar .brand .org-logo { max-height: 28px; }
+.sidebar .brand .org-name { white-space: normal; overflow: visible; text-overflow: clip; }

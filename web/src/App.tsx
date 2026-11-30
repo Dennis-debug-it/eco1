@@ -61,6 +61,7 @@ import QuotationsPage from './pages/operator/Quotations'
 import RolloutsPage from './pages/operator/Rollouts'
 import EmailTemplatesPage from './pages/operator/EmailTemplates'
 import { NavGroups, type NavGroup } from './components/NavGroups'
+import { BrandMark, useOrganisationLogo } from './components/OrganisationBrand'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -76,6 +77,8 @@ export default function App() {
   const ready = !!user && !user.mustChangePassword && (!user.mfaRequired || user.mfaSatisfied)
   const hrMe = useHrMe(ready)
   const billing = useBillingStatus(ready)
+  // The organisation's own logo heads its workspace; operators keep the Ecosys mark.
+  const orgLogo = useOrganisationLogo(ready && !user!.roles.every(r => OperatorRoles.includes(r)), user?.tenantId)
   // Everyone who works on payroll should see that nothing can be paid yet, not only whoever started the migration.
   const migration = useQuery({ queryKey: ['migration'], queryFn: () => api.get<MigrationStatus>('/api/payroll/migration'), enabled: ready && !!user?.permissions.includes('employees.read') })
   // Public pages that work whether or not anyone is signed in on this browser:
@@ -198,7 +201,7 @@ export default function App() {
       {!menu.docked && menu.open && <div className="menu-backdrop" aria-hidden onClick={menu.close} onMouseEnter={() => { if (menu.byHover) menu.close() }} />}
       <aside className="sidebar" id="main-menu" inert={!menu.docked && !menu.open} onMouseLeave={() => { if (menu.wide && !menu.docked) menu.close() }}>
         <div className="brand">
-          <div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div>
+          <BrandMark logo={orgLogo} organisation={user.tenantName} />
           {menu.wide && <PinButton pinned={menu.pinned} onToggle={() => menu.setPinned(!menu.pinned)} />}
         </div>
         <NavGroups groups={operatorOnly ? operatorGroups : customerGroups} exact={['/', '/operator']} />
@@ -213,7 +216,7 @@ export default function App() {
       <main className="main">
         {!menu.docked && <header className="topbar">
           <button className="menu-btn" aria-label="Menu" aria-expanded={menu.open} aria-controls="main-menu" onClick={menu.toggle}><span aria-hidden>☰</span></button>
-          <div className="brand"><div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div></div>
+          <div className="brand"><BrandMark logo={orgLogo} organisation={user.tenantName} /></div>
         </header>}
         {user.support && <SupportBanner support={user.support} />}
         {!user.support && can(P.SupportApprove) && <PendingSupportAlert />}
