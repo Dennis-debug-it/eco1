@@ -15,28 +15,45 @@ namespace Ecosys.Payroll.Infrastructure.Services;
 /// Queues notifications in the outbox as part of the caller's unit of work (the caller saves).
 /// Message bodies deliberately carry no salary figures — recipients sign in to see details.
 /// </summary>
-public sealed class NotificationService(PayrollDbContext db, ITenantContext tenant, IConfiguration config)
+public sealed class NotificationService(PayrollDbContext db, ITenantContext tenant, EmailTemplateService templates)
 {
-    private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
+    private string PortalUrl => templates.PortalUrl;
 
     /// <summary>Queues a message and returns it (null when there is no recipient), so a caller can add an attachment.</summary>
-    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null)
+    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null)
     {
         if (string.IsNullOrWhiteSpace(recipient)) return null;
         var m = new NotificationMessage
         {
             TenantId = tenantId ?? tenant.RequireTenant(), Channel = channel, Recipient = recipient.Trim(), RecipientName = name, Template = template,
-            Subject = subject, Body = body, EntityType = entityType, EntityId = entityId, NextAttemptAt = DateTimeOffset.UtcNow,
+            Subject = subject, Body = body, EntityType = entityType, EntityId = entityId, NextAttemptAt = DateTimeOffset.UtcNow, DedupeKey = dedupeKey,
         };
         db.NotificationMessages.Add(m);
         return m;
     }
 
-    private void ToUser(User u, string template, string subject, string body, string entityType, Guid entityId)
+    /// <summary>
+    /// Queues a system message worded by its template (<see cref="EmailTemplateCatalog"/>): the organisation's wording where
+    /// it may have one, else Ecosys's, else the shipped one.
+    /// </summary>
+    public NotificationMessage? Send(NotificationChannel channel, string recipient, string? name, string key, IReadOnlyDictionary<string, string?> values,
+        string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null)
     {
-        Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, template, subject, body, entityType, entityId);
-        if (!string.IsNullOrWhiteSpace(u.Phone)) Enqueue(NotificationChannel.WhatsApp, u.Phone, u.DisplayName, template, subject, body, entityType, entityId);
+        if (string.IsNullOrWhiteSpace(recipient)) return null;
+        var tid = tenantId ?? tenant.RequireTenant();
+        var r = templates.Render(key, tid, name, values);
+        return Enqueue(channel, recipient, name, r.OutboxTemplate, r.Subject, r.Body, entityType, entityId, tid, dedupeKey);
     }
+
+    /// <summary>Email, plus WhatsApp when there is a phone number.</summary>
+    private void SendBoth(string? email, string? phone, string? name, string key, IReadOnlyDictionary<string, string?> values, string entityType, Guid entityId, Guid? tenantId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(email)) Send(NotificationChannel.Email, email, name, key, values, entityType, entityId, tenantId);
+        if (!string.IsNullOrWhiteSpace(phone)) Send(NotificationChannel.WhatsApp, phone, name, key, values, entityType, entityId, tenantId);
+    }
+
+    /// <summary>A time as people here read it, e.g. "14:32 EAT".</summary>
+    public static string LocalTime(DateTimeOffset t) => $"{Domain.Common.BusinessClock.ToLocal(t):HH:mm} {Domain.Common.BusinessClock.Abbreviation}";
 
     /// <summary>Tells the next people in the chain: reviewers when a review is required and not yet done, otherwise approvers.</summary>
     public async Task PayrollSubmittedAsync(PayrollRun run, CancellationToken ct, bool forReview = false)
@@ -45,18 +62,19 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
         var recipients = (await db.Users.Where(u => u.IsActive).ToListAsync(ct))
             .Where(u => u.Roles.Contains(role) && u.Id != run.PreparedBy && u.Id != run.SubmittedBy && u.Id != run.ReviewedBy
                         && (u.LegalEntityIds.Count == 0 || u.LegalEntityIds.Contains(run.LegalEntityId)));
-        foreach (var u in recipients)
-            ToUser(u, forReview ? "payroll.review" : "payroll.submitted", $"Payroll {run.Reference} awaits your {(forReview ? "review" : "approval")}",
-                $"Payroll run {run.Reference} ({run.EmployeeCount} employees) {(forReview ? "has been submitted for review" : run.ReviewedBy is null ? "has been submitted for approval" : "has been reviewed and awaits approval")}. Open it at {PortalUrl}/payroll/{run.Id}.", nameof(PayrollRun), run.Id);
+        var values = new Dictionary<string, string?>
+        {
+            ["reference"] = run.Reference, ["employees"] = run.EmployeeCount.ToString(), ["link"] = $"{PortalUrl}/payroll/{run.Id}",
+            ["stage"] = run.ReviewedBy is null ? "has been submitted for approval" : "has been reviewed and awaits approval",
+        };
+        foreach (var u in recipients) SendBoth(u.Email, u.Phone, u.DisplayName, forReview ? "payroll.review" : "payroll.submitted", values, nameof(PayrollRun), run.Id);
     }
 
     public async Task PayrollDecidedAsync(PayrollRun run, bool approved, string? comment, CancellationToken ct)
     {
         var ids = new[] { run.PreparedBy, run.SubmittedBy }.Where(x => x is not null).Select(x => x!.Value).Distinct().ToList();
         foreach (var u in await db.Users.Where(u => ids.Contains(u.Id) && u.IsActive).ToListAsync(ct))
-            ToUser(u, approved ? "payroll.approved" : "payroll.rejected", $"Payroll {run.Reference} {(approved ? "approved" : "returned")}",
-                approved ? $"Payroll run {run.Reference} was approved. Payment files can now be generated."
-                         : $"Payroll run {run.Reference} was returned for correction: {comment}", nameof(PayrollRun), run.Id);
+            SendBoth(u.Email, u.Phone, u.DisplayName, approved ? "payroll.approved" : "payroll.rejected", new Dictionary<string, string?> { ["reference"] = run.Reference, ["comment"] = comment }, nameof(PayrollRun), run.Id);
     }
 
     public async Task PayslipsIssuedAsync(PayrollRun run, string periodName, CancellationToken ct)
@@ -64,44 +82,32 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
         var empIds = run.Employees.Select(e => e.EmployeeId).ToList();
         var employees = await db.Employees.Where(e => empIds.Contains(e.Id)).Select(e => new { e.Id, e.FirstName, e.Email, e.Phone }).ToListAsync(ct);
         foreach (var e in employees)
-        {
-            var body = $"Hello {e.FirstName}, your payslip for {periodName} is now available. Sign in to {PortalUrl}/self-service to view or download it.";
-            if (!string.IsNullOrWhiteSpace(e.Email)) Enqueue(NotificationChannel.Email, e.Email, e.FirstName, "payslip.issued", $"Your {periodName} payslip is ready", body, nameof(PayrollRun), run.Id);
-            if (!string.IsNullOrWhiteSpace(e.Phone)) Enqueue(NotificationChannel.WhatsApp, e.Phone, e.FirstName, "payslip.issued", $"Your {periodName} payslip is ready", body, nameof(PayrollRun), run.Id);
-        }
+            SendBoth(e.Email, e.Phone, e.FirstName, "payslip.issued", new Dictionary<string, string?> { ["period"] = periodName, ["link"] = $"{PortalUrl}/self-service" }, nameof(PayrollRun), run.Id);
     }
 
     /// <summary>
     /// Tells the employee, through the contact details already on file, that their pay account changed — the main way
     /// a diverted salary is caught before payday. Carries only the bank and the last digits, never amounts.
     /// </summary>
-    public void BankDetailsChanged(Domain.Employees.Employee e, Domain.Employees.EmployeeBankAccount account, bool verified)
-    {
-        var where = $"{account.BankName ?? account.Method.ToString()} account {FieldEncryptor.Mask(account.AccountNumber)}";
-        var body = verified
-            ? $"Hello {e.FirstName}, {where} has been verified on your payroll record and your pay will now go there. If you didn't ask for this, contact HR immediately."
-            : $"Hello {e.FirstName}, {where} was added to your payroll record. It will be used once HR verifies it. If you didn't ask for this, contact HR immediately.";
-        const string subject = "Your pay account details changed";
-        if (!string.IsNullOrWhiteSpace(e.Email)) Enqueue(NotificationChannel.Email, e.Email, e.FirstName, "employee.bank.changed", subject, body, nameof(Domain.Employees.EmployeeBankAccount), account.Id, e.TenantId);
-        if (!string.IsNullOrWhiteSpace(e.Phone)) Enqueue(NotificationChannel.WhatsApp, e.Phone, e.FirstName, "employee.bank.changed", subject, body, nameof(Domain.Employees.EmployeeBankAccount), account.Id, e.TenantId);
-    }
+    public void BankDetailsChanged(Domain.Employees.Employee e, Domain.Employees.EmployeeBankAccount account, bool verified) =>
+        SendBoth(e.Email, e.Phone, e.FirstName, verified ? "employee.bank.verified" : "employee.bank.added",
+            new Dictionary<string, string?> { ["account"] = $"{account.BankName ?? account.Method.ToString()} account {FieldEncryptor.Mask(account.AccountNumber)}" },
+            nameof(Domain.Employees.EmployeeBankAccount), account.Id, e.TenantId);
 
     /// <summary>Acknowledges a careers-page application. Says nothing about the candidate's chances or the salary.</summary>
     public void ApplicationReceived(Domain.Hr.JobApplication a, string jobTitle, string company) =>
-        Enqueue(NotificationChannel.Email, a.Email, a.FirstName, "recruitment.application.received", $"Your application for {jobTitle} at {company}",
-            $"Hello {a.FirstName}, thank you for applying for {jobTitle} at {company}. We have received your application and CV. "
-            + "If your experience matches what we need, someone from our team will contact you. You don't need to do anything else for now.",
+        Send(NotificationChannel.Email, a.Email, a.FirstName, "recruitment.application.received", new Dictionary<string, string?> { ["job"] = jobTitle, ["company"] = company },
             nameof(Domain.Hr.JobApplication), a.Id, a.TenantId);
 
     public async Task LeaveDecidedAsync(Domain.Leave.LeaveRequest r, bool approved, CancellationToken ct)
     {
         var e = await db.Employees.Where(x => x.Id == r.EmployeeId).Select(x => new { x.FirstName, x.Email, x.Phone }).FirstOrDefaultAsync(ct);
         if (e is null) return;
-        var body = $"Hello {e.FirstName}, your leave request for {r.StartDate:dd MMM} – {r.EndDate:dd MMM yyyy} ({r.Days:0.#} days) was {(approved ? "approved" : "declined")}."
-                   + (string.IsNullOrWhiteSpace(r.ApproverComment) ? "" : $" Comment: {r.ApproverComment}");
-        var subject = $"Leave request {(approved ? "approved" : "declined")}";
-        if (!string.IsNullOrWhiteSpace(e.Email)) Enqueue(NotificationChannel.Email, e.Email, e.FirstName, "leave.decided", subject, body, nameof(Domain.Leave.LeaveRequest), r.Id);
-        if (!string.IsNullOrWhiteSpace(e.Phone)) Enqueue(NotificationChannel.WhatsApp, e.Phone, e.FirstName, "leave.decided", subject, body, nameof(Domain.Leave.LeaveRequest), r.Id);
+        SendBoth(e.Email, e.Phone, e.FirstName, "leave.decided", new Dictionary<string, string?>
+        {
+            ["decision"] = approved ? "approved" : "declined", ["start"] = r.StartDate.ToString("dd MMM"), ["end"] = r.EndDate.ToString("dd MMM yyyy"), ["days"] = r.Days.ToString("0.#"),
+            ["comment_sentence"] = string.IsNullOrWhiteSpace(r.ApproverComment) ? "" : $" Comment: {r.ApproverComment}",
+        }, nameof(Domain.Leave.LeaveRequest), r.Id);
     }
 }
 
@@ -127,14 +133,17 @@ public sealed class LogNotificationSender(ILogger<LogNotificationSender> log) : 
 /// </summary>
 public sealed class EcosysNotificationSender(HttpClient http, IConfiguration config) : INotificationSender
 {
-    public async Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
+    public Task<string?> SendAsync(NotificationMessage m, CancellationToken ct) => SendAsync(m, null, ct);
+
+    /// <summary>With the branded HTML version of an email, when there is one.</summary>
+    public async Task<string?> SendAsync(NotificationMessage m, string? html, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, "v1/messages")
         {
             Content = JsonContent.Create(new
             {
                 channel = m.Channel.ToString().ToLowerInvariant(), to = m.Recipient, toName = m.RecipientName, template = m.Template,
-                subject = m.Subject, body = m.Body, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
+                subject = m.Subject, body = m.Body, html, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
                 attachments = m.AttachmentContent is null ? null : new[]
                 {
                     new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = m.AttachmentIsBase64 ? m.AttachmentContent : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },

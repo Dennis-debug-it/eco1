@@ -121,8 +121,8 @@ public sealed class ActivityAlertService(PayrollDbContext db, NotificationServic
             var portal = config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
             foreach (var a in raised.Where(a => a.Severity >= AlertSeverity.Warning))
                 foreach (var op in operators)
-                    notify.Enqueue(NotificationChannel.Email, op.Email, op.DisplayName, "platform.alert", $"[{a.Severity}] {a.Title}",
-                        $"{a.Detail}\n\nAcknowledge it under System monitoring: {portal}/operator/monitoring", nameof(PlatformAlert), a.Id, platformId);
+                    notify.Send(NotificationChannel.Email, op.Email, op.DisplayName, "platform.alert",
+                        new Dictionary<string, string?> { ["severity"] = a.Severity.ToString(), ["title"] = a.Title, ["details"] = a.Detail, ["link"] = $"{portal}/operator/monitoring" }, nameof(PlatformAlert), a.Id, platformId);
         }
         await db.SaveChangesAsync(ct);
         return touched;

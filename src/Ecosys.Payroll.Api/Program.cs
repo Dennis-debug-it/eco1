@@ -166,6 +166,7 @@ api.MapAuth();
 api.MapMigration();
 api.MapOrganisation();
 api.MapOrganisationEmail();
+api.MapOrganisationEmailTemplates();
 api.MapBanking();
 api.MapCareers();
 api.MapEmployees();

@@ -29,6 +29,8 @@ public partial class PayrollDbContext
     public DbSet<MpesaTransaction> MpesaTransactions => Set<MpesaTransaction>();
     public DbSet<Domain.Organisation.RestoreRequest> RestoreRequests => Set<Domain.Organisation.RestoreRequest>();
     public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
+    public DbSet<Domain.Organisation.PlatformEmailTemplate> PlatformEmailTemplates => Set<Domain.Organisation.PlatformEmailTemplate>();
+    public DbSet<Domain.Organisation.TenantEmailTemplate> TenantEmailTemplates => Set<Domain.Organisation.TenantEmailTemplate>();
     public DbSet<Domain.Organisation.TenantEmailSettings> TenantEmailSettings => Set<Domain.Organisation.TenantEmailSettings>();
     public DbSet<Domain.Organisation.PlatformBrand> PlatformBrands => Set<Domain.Organisation.PlatformBrand>();
     public DbSet<Domain.Organisation.DocumentTemplate> DocumentTemplates => Set<Domain.Organisation.DocumentTemplate>();
@@ -63,6 +65,8 @@ public partial class PayrollDbContext
             e.HasIndex(x => x.Number).IsUnique();
             e.HasIndex(x => new { x.Status, x.Date });
         });
+        b.Entity<Domain.Organisation.PlatformEmailTemplate>(e => { e.HasQueryFilter(x => !x.IsDeleted); e.HasIndex(x => x.Key).IsUnique().HasFilter("is_deleted = false"); });
+        TenantEntity<Domain.Organisation.TenantEmailTemplate>(b, e => e.HasIndex(x => new { x.TenantId, x.Key }).IsUnique().HasFilter("is_deleted = false"));
         TenantEntity<Domain.Organisation.TenantEmailSettings>(b, e =>
         {
             e.HasIndex(x => x.TenantId).IsUnique();

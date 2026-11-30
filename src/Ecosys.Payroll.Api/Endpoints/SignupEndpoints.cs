@@ -78,9 +78,8 @@ public static partial class SignupEndpoints
             {
                 var admin = await db.Users.FirstAsync(u => u.Id == result.AdminUserId, ct);
                 token = IssueToken(admin);
-                notify.Enqueue(NotificationChannel.Email, admin.Email, admin.DisplayName, "signup.verify", "Confirm your email for Ecosys Payroll",
-                    $"Welcome to Ecosys Payroll. Confirm your email address to finish setting up {req.OrganisationName!.Trim()}: {VerifyLink(config, token)} . The link works for 48 hours. Your organisation's sign-in code is '{result.Slug}'.",
-                    nameof(User), admin.Id, result.TenantId);
+                notify.Send(NotificationChannel.Email, admin.Email, admin.DisplayName, "signup.verify",
+                    new Dictionary<string, string?> { ["organisation"] = req.OrganisationName!.Trim(), ["organisation_code"] = result.Slug, ["link"] = VerifyLink(config, token) }, nameof(User), admin.Id, result.TenantId);
             }
             db.PayrollAuditLogs.Add(new PayrollAuditLog
             {
@@ -120,8 +119,8 @@ public static partial class SignupEndpoints
             if (user is not null)
             {
                 var token = IssueToken(user);
-                notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "signup.verify", "Confirm your email for Ecosys Payroll",
-                    $"Confirm your email address to finish setting up Ecosys Payroll: {VerifyLink(config, token)} . The link works for 48 hours.", nameof(User), user.Id, user.TenantId);
+                notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "signup.verify",
+                    new Dictionary<string, string?> { ["organisation"] = tenant!.Name, ["organisation_code"] = tenant.Slug, ["link"] = VerifyLink(config, token) }, nameof(User), user.Id, user.TenantId);
                 await db.SaveChangesAsync(ct);
             }
             return Results.NoContent();

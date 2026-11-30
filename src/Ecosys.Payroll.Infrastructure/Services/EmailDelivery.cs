@@ -57,10 +57,10 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> log)
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     /// <summary>Returns the message id; throws with the server's reason on failure.</summary>
-    public async Task<string> SendAsync(EmailSettings s, NotificationMessage m, CancellationToken ct)
+    public async Task<string> SendAsync(EmailSettings s, NotificationMessage m, CancellationToken ct, EmailLook? look = null)
     {
         if (!s.Ready) throw new InvalidOperationException("Email isn't set up: add the SMTP server and sender address under Settings > Email delivery in the operator console.");
-        var msg = Build(s, m);
+        var msg = Build(s, m, look);
         using var client = new MailKit.Net.Smtp.SmtpClient { Timeout = (int)Timeout.TotalMilliseconds };
         var security = s.Security switch
         {
@@ -76,7 +76,7 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> log)
         return msg.MessageId ?? m.Id.ToString("N");
     }
 
-    public static MimeMessage Build(EmailSettings s, NotificationMessage m)
+    public static MimeMessage Build(EmailSettings s, NotificationMessage m, EmailLook? look = null)
     {
         var msg = new MimeMessage { Subject = m.Subject };
         msg.From.Add(new MailboxAddress(s.FromName, s.FromAddress!));
@@ -85,6 +85,18 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> log)
         // The outbox id makes the message id stable, so a retried send is recognisable as the same message.
         msg.MessageId = $"{m.Id:N}@{(s.FromAddress!.Split('@') is [_, var domain] ? domain : "ecosys-payroll")}";
         var body = new BodyBuilder { TextBody = m.Body };
+        // The branded HTML version, with the plain text kept as the alternative. The logo travels inside the message.
+        if (look is not null)
+        {
+            string? logoSrc = null;
+            if (look.Logo is { Length: > 0 } logo)
+            {
+                var res = body.LinkedResources.Add(logo[0] == 0x89 ? "logo.png" : "logo.jpg", logo);
+                res.ContentId = MimeKit.Utils.MimeUtils.GenerateMessageId();
+                logoSrc = $"cid:{res.ContentId}";
+            }
+            body.HtmlBody = EmailHtml.Render(m.Subject, m.Body, look, logoSrc);
+        }
         if (m.AttachmentContent is not null && m.AttachmentName is not null)
         {
             var bytes = m.AttachmentIsBase64 ? Convert.FromBase64String(m.AttachmentContent) : System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent);
@@ -112,29 +124,43 @@ public sealed class RoutingNotificationSender(PlatformSettingsService settings, 
 
     public static bool PlatformOnly(string template) => PlatformOnlyPrefixes.Any(template.StartsWith);
 
+    private readonly Dictionary<(Guid, bool), EmailLook> _looks = [];
+
     public async Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
     {
         if (m.Channel == NotificationChannel.Email)
         {
+            var look = await LookAsync(m, ct);
             var org = db is null || PlatformOnly(m.Template) ? null
                 : await db.TenantEmailSettings.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == m.TenantId, ct);
             if (org is { OwnServerReady: true })
             {
                 var own = ForOrganisation(org);
                 await EnsurePublicHostAsync(own.Host!, config, ct);
-                return await smtp.SendAsync(own, m, ct);
+                return await smtp.SendAsync(own, m, ct, look);
             }
             var email = settings.Email();
             if (email.SmtpEnabled || config["Notifications:Provider"] == "Smtp")
             {
                 if (org is not null) email = email with { FromName = Text(org.FromName) ?? email.FromName, ReplyTo = Text(org.ReplyTo) ?? email.ReplyTo };
-                return await smtp.SendAsync(email, m, ct);
+                return await smtp.SendAsync(email, m, ct, look);
             }
+            if (config["Notifications:Provider"] == "Ecosys")
+                return await services.GetRequiredService<EcosysNotificationSender>().SendAsync(m, look is null ? null : EmailHtml.Render(m.Subject, m.Body, look with { Logo = null }, null), ct);
         }
         INotificationSender fallback = config["Notifications:Provider"] == "Ecosys"
             ? services.GetRequiredService<EcosysNotificationSender>()
             : services.GetRequiredService<LogNotificationSender>();
         return await fallback.SendAsync(m, ct);
+    }
+
+    /// <summary>The message's look, once per organisation and kind in a batch. None without a database (plain text only).</summary>
+    private async Task<EmailLook?> LookAsync(NotificationMessage m, CancellationToken ct)
+    {
+        if (db is null) return null;
+        var key = (m.TenantId, PlatformOnly(m.Template));
+        if (!_looks.TryGetValue(key, out var look)) _looks[key] = look = await EmailLook.ForAsync(db, settings, m.TenantId, m.Template, ct);
+        return look;
     }
 
     public static EmailSettings ForOrganisation(TenantEmailSettings o) =>

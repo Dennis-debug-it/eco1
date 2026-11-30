@@ -62,9 +62,11 @@ public static class AuthEndpoints
                     user.FailedLoginCount = 0;
                     user.LockedUntil = now.AddMinutes(config.GetValue("Auth:LockoutMinutes", 15));
                     Log("auth.locked", $"{{\"until\":\"{user.LockedUntil:O}\"}}");
-                    notify.Enqueue(Domain.Payroll.NotificationChannel.Email, user.Email, user.DisplayName, "auth.locked", "Your Ecosys Payroll account was locked",
-                        $"Your account was locked at {BusinessClock.ToLocal(now):HH:mm} {BusinessClock.Abbreviation} after several failed sign-in attempts. It unlocks automatically in {config.GetValue("Auth:LockoutMinutes", 15)} minutes. If this wasn't you, tell your administrator.",
-                        nameof(User), user.Id, tenant.Id);
+                    notify.Send(Domain.Payroll.NotificationChannel.Email, user.Email, user.DisplayName, "auth.locked", new Dictionary<string, string?>
+                    {
+                        ["time"] = NotificationService.LocalTime(now), ["reason"] = "after several failed sign-in attempts",
+                        ["minutes"] = config.GetValue("Auth:LockoutMinutes", 15).ToString(), ["advice"] = "tell your administrator",
+                    }, nameof(User), user.Id, tenant.Id);
                     await db.SaveChangesAsync(ct);
                     return Locked(user.LockedUntil.Value, now);
                 }
@@ -242,8 +244,7 @@ public static class AuthEndpoints
             user.MfaEnabled = false; user.MfaSecret = null; user.LastTotpStep = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
             user.RotateSecurityStamp(); // tokens that still say "mfa" must not outlive the second factor
             audit.Record("auth.mfa.disabled", nameof(User), user.Id);
-            notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.disabled", "Two-step verification was turned off",
-                $"Two-step verification was turned off for {user.Email} at {BusinessClock.ToLocal(DateTimeOffset.UtcNow):HH:mm} {BusinessClock.Abbreviation}, and every session was signed out. If this wasn't you, tell your administrator now.",
+            notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.disabled", new Dictionary<string, string?> { ["email"] = user.Email, ["time"] = NotificationService.LocalTime(DateTimeOffset.UtcNow) },
                 nameof(User), user.Id);
             await db.SaveChangesAsync(ct);
             sessions.Invalidate(user.Id);
@@ -262,9 +263,7 @@ public static class AuthEndpoints
             user.MfaEnabled = false; user.MfaSecret = null; user.LastTotpStep = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
             user.RotateSecurityStamp();
             audit.Record("auth.mfa.reset", nameof(User), id, new { by = ctx.UserName });
-            notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.reset", "Your two-step verification was reset",
-                $"{ctx.UserName} reset two-step verification for {user.Email}, and every session was signed out. Sign in and set up two-step verification again. If you didn't ask for this, tell another administrator now.",
-                nameof(User), user.Id);
+            notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.reset", new Dictionary<string, string?> { ["by"] = ctx.UserName, ["email"] = user.Email }, nameof(User), user.Id);
             await db.SaveChangesAsync(ct);
             sessions.Invalidate(user.Id);
             return Results.NoContent();
@@ -346,19 +345,15 @@ public static class AuthEndpoints
                 u.MustChangePassword = true; u.PasswordChangedAt = now;
                 PasswordResetEndpoints.ClearResetToken(u);
                 audit.Record("auth.password.reset", nameof(User), u.Id, new { by = ctx.UserName, method = "temporary" });
-                notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.admin", "Your Ecosys Payroll password was reset",
-                    $"{ctx.UserName} issued you a one-time password for {tenant.Name}. You'll choose your own when you sign in. If you didn't ask for this, tell your HR office.",
-                    nameof(User), u.Id);
+                notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.admin", new Dictionary<string, string?> { ["by"] = ctx.UserName, ["organisation"] = tenant.Name }, nameof(User), u.Id);
                 await db.SaveChangesAsync(ct);
                 sessions.Invalidate(u.Id);
                 return Results.Ok(new { temporaryPassword = password });
             }
             var link = PasswordResetEndpoints.IssueLink(u, config, now);
             audit.Record("auth.password.reset", nameof(User), u.Id, new { by = ctx.UserName, method = "link" });
-            notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.link", "Reset your Ecosys Payroll password",
-                $"{ctx.UserName} started a password reset for {u.Email} in {tenant.Name} (organisation code '{tenant.Slug}'), and every session was signed out. Choose a new password here: {link} . " +
-                "The link works for one hour and only once. If you didn't ask for this, tell your administrator.",
-                nameof(User), u.Id);
+            notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.by_admin",
+                new Dictionary<string, string?> { ["by"] = ctx.UserName, ["email"] = u.Email, ["organisation"] = tenant.Name, ["organisation_code"] = tenant.Slug, ["link"] = link }, nameof(User), u.Id);
             await db.SaveChangesAsync(ct);
             sessions.Invalidate(u.Id);
             return Results.Ok(new { emailedTo = u.Email });

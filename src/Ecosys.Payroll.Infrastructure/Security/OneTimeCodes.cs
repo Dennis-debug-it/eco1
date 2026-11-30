@@ -40,10 +40,10 @@ public sealed class OneTimeCodes(NotificationService notify)
         {
             case MfaMethod.Email:
                 // The code sits in the outbox row as sent; it is useless once used or after ten minutes.
-                notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.code", $"Your Ecosys Payroll verification code: {code}",
-                    $"Your verification code is {code}. Use it to {purpose}. It works once and expires at {until:HH:mm} {BusinessClock.Abbreviation} (in {Lifetime.TotalMinutes:0} minutes).\n\n" +
-                    "Never share this code: Ecosys staff will never ask for it. If you didn't just try to sign in, someone may know your password: change it now and tell your administrator.",
-                    nameof(User), user.Id, user.TenantId);
+                notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.code", new Dictionary<string, string?>
+                {
+                    ["code"] = code, ["purpose"] = purpose, ["expires_at"] = $"{until:HH:mm} {BusinessClock.Abbreviation}", ["minutes"] = Lifetime.TotalMinutes.ToString("0"),
+                }, nameof(User), user.Id, user.TenantId);
                 break;
             default:
                 throw new InvalidOperationException($"{user.MfaMethod} codes come from the user's authenticator app, not from the server.");

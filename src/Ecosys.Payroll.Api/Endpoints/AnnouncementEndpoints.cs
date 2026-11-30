@@ -51,8 +51,10 @@ public static partial class PlatformEndpoints
                 // Each organisation's administrators, in that organisation's own outbox.
                 var admins = await AudienceAdministratorsAsync(db, a, ct);
                 foreach (var (tenantId, admin) in admins)
-                    notify.Enqueue(NotificationChannel.Email, admin.Email, admin.DisplayName, "platform.announcement", a.Title,
-                        $"{a.Body}{(a.Kind == AnnouncementKind.Maintenance && a.EndsAt is { } end ? $" (until {BusinessClock.ToLocal(end):d MMM HH:mm} {BusinessClock.Abbreviation})" : "")}", nameof(Announcement), a.Id, tenantId);
+                    notify.Send(NotificationChannel.Email, admin.Email, admin.DisplayName, "platform.announcement", new Dictionary<string, string?>
+                    {
+                        ["title"] = a.Title, ["message"] = $"{a.Body}{(a.Kind == AnnouncementKind.Maintenance && a.EndsAt is { } end ? $" (until {BusinessClock.ToLocal(end):d MMM HH:mm} {BusinessClock.Abbreviation})" : "")}",
+                    }, nameof(Announcement), a.Id, tenantId);
                 a.EmailsQueued = admins.Count;
             }
             OperatorAudit(db, ctx, "platform.announcement.published", new { a.Id, a.Title, audience = a.Audience.ToString(), a.EmailsQueued });

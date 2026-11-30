@@ -19,7 +19,7 @@ public sealed record BillingCycleResult(int TrialsConverted, int TrialsExpired, 
 /// arrears, dunning), payments and operator actions. Runs with the tenant filter off, so every method either
 /// belongs to the platform operator (checked by the caller) or to a background job.
 /// </summary>
-public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, SaasOptions options, IConfiguration config, PlatformSettingsService settings)
+public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, SubscriptionService subscriptions, SaasOptions options, IConfiguration config, PlatformSettingsService settings, EmailTemplateService templates)
 {
     private readonly SaasOptions _options = options;
     private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
@@ -62,24 +62,26 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                         sub.CurrentPeriodStart = trialEnd.AddDays(1);
                         sub.CurrentPeriodEnd = trialEnd.AddDays(1).AddMonths(1).AddDays(-1);
                         Audit(sub.TenantId, "billing.trial.converted", sub.Id, new { plan = plan.Code, interval = sub.Interval.ToString() });
-                        await NotifyAsync(sub, "billing.trial.converted", "Your Ecosys Payroll subscription has started", sub.Interval == BillingInterval.Monthly
-                            ? $"Your free trial has ended and your {plan.Name} subscription is now active. Your first invoice will be issued on {sub.CurrentPeriodEnd.Value.AddDays(1):d MMM yyyy}."
-                            : $"Your free trial has ended and your {plan.Name} subscription is now active, billed {sub.Interval.ToString().ToLowerInvariant()}. The invoice for the base fee is issued today; employees above the {plan.IncludedEmployees} included are invoiced monthly.", ct);
+                        await NotifyAsync(sub, "billing.trial.converted", new Dictionary<string, string?>
+                        {
+                            ["plan"] = plan.Name, ["billing_terms"] = sub.Interval == BillingInterval.Monthly
+                                ? $"Your first invoice will be issued on {sub.CurrentPeriodEnd.Value.AddDays(1):d MMM yyyy}."
+                                : $"It is billed {sub.Interval.ToString().ToLowerInvariant()}: the invoice for the base fee is issued today; employees above the {plan.IncludedEmployees} included are invoiced monthly.",
+                        }, ct);
                         converted++;
                         if (await StartTermAsync(sub, plan, sub.CurrentPeriodStart.Value, today, ct)) issued++;
                     }
                     else
                     {
                         Suspend(sub, Subscription.TrialEndedReason);
-                        await NotifyAsync(sub, "billing.trial.ended", "Your Ecosys Payroll trial has ended",
-                            $"Your free trial has ended. Your data is safe and you can still sign in to view and export it. To keep running payroll, choose a plan and add billing details at {PortalUrl}/billing.", ct);
+                        await NotifyAsync(sub, "billing.trial.ended", new Dictionary<string, string?> { ["link"] = $"{PortalUrl}/billing" }, ct);
                         expired++;
                     }
                 }
-                else if (sub.ActivatedAt is null && trialEnd <= today.AddDays(3) && !await AlreadyNotifiedAsync(sub, "billing.trial.ending", TrialEndingSubject(trialEnd), ct))
+                else if (sub.ActivatedAt is null && trialEnd <= today.AddDays(3) && !await AlreadyNotifiedAsync(sub, "billing.trial.ending", $"trial:{trialEnd:yyyy-MM-dd}", ct))
                 {
-                    await NotifyAsync(sub, "billing.trial.ending", TrialEndingSubject(trialEnd),
-                        $"Your free trial ends on {trialEnd:d MMM yyyy}. To carry on without interruption, add billing details at {PortalUrl}/billing. If you do nothing, your account becomes read-only; nothing is deleted.", ct);
+                    // Once per trial end date, so an extended trial gets a fresh reminder.
+                    await NotifyAsync(sub, "billing.trial.ending", new Dictionary<string, string?> { ["trial_end"] = trialEnd.ToString("d MMMM yyyy"), ["link"] = $"{PortalUrl}/billing" }, ct, $"trial:{trialEnd:yyyy-MM-dd}");
                     reminders++;
                 }
             }
@@ -98,8 +100,10 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
                 {
                     sub.Status = SubscriptionStatus.Cancelled; sub.CancelledAt = DateTimeOffset.UtcNow; sub.CancelAtPeriodEnd = false;
                     Audit(sub.TenantId, "billing.cancellation.effective", sub.Id, new { periodEnd = end });
-                    await NotifyAsync(sub, "billing.cancelled", "Your Ecosys Payroll subscription has ended",
-                        $"Your subscription ended on {end:d MMM yyyy} as requested. You can still sign in to view and export your records, and reactivate at any time from {PortalUrl}/billing.", ct);
+                    await NotifyAsync(sub, "billing.cancelled", new Dictionary<string, string?>
+                    {
+                        ["details"] = $"Your subscription ended on {end:d MMM yyyy} as requested.", ["reopen_sentence"] = $", and reactivate at any time from {PortalUrl}/billing.",
+                    }, ct);
                     cancelled++;
                     break;
                 }
@@ -120,16 +124,22 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             if (sub.Status is SubscriptionStatus.Active or SubscriptionStatus.PastDue && oldest.DueOn.AddDays(grace) < today)
             {
                 Suspend(sub, $"Invoice {oldest.Number} overdue");
-                await NotifyAsync(sub, "billing.suspended", "Your Ecosys Payroll account is read-only",
-                    $"Invoice {oldest.Number} was due on {oldest.DueOn:d MMM yyyy} and is still unpaid, so your account is now read-only. You can still sign in and export your data. It reopens as soon as payment is received. {_options.PaymentInstructions}", ct);
+                await NotifyAsync(sub, "billing.suspended", new Dictionary<string, string?>
+                {
+                    ["reason_sentence"] = $"Invoice {oldest.Number} was due on {oldest.DueOn:d MMM yyyy} and is still unpaid, so your account is now read-only.",
+                    ["next_step"] = $"It reopens as soon as payment is received. {_options.PaymentInstructions}",
+                }, ct);
                 suspended++;
             }
             else if (sub.Status == SubscriptionStatus.Active)
             {
                 sub.Status = SubscriptionStatus.PastDue;
                 Audit(sub.TenantId, "billing.past_due", sub.Id, new { invoice = oldest.Number });
-                await NotifyAsync(sub, "billing.past_due", $"Invoice {oldest.Number} is overdue",
-                    $"Invoice {oldest.Number} ({oldest.Currency} {oldest.Balance:N2}) was due on {oldest.DueOn:d MMM yyyy}. Please pay by {oldest.DueOn.AddDays(grace):d MMM yyyy} to avoid your account becoming read-only. {_options.PaymentInstructions}", ct);
+                await NotifyAsync(sub, "billing.past_due", new Dictionary<string, string?>
+                {
+                    ["invoice"] = oldest.Number, ["amount"] = $"{oldest.Currency} {oldest.Balance:N2}", ["due"] = oldest.DueOn.ToString("d MMM yyyy"),
+                    ["pay_by"] = oldest.DueOn.AddDays(grace).ToString("d MMM yyyy"), ["payment_instructions"] = _options.PaymentInstructions,
+                }, ct);
                 pastDue++;
             }
         }
@@ -152,15 +162,16 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         {
             var sub = subs.FirstOrDefault(s => s.Id == inv.SubscriptionId);
             if (sub is null || sub.Status is not (SubscriptionStatus.Active or SubscriptionStatus.PastDue)) continue;
-            var link = $"You can pay from {PortalUrl}/billing. {_options.PaymentInstructions}";
             // Not on the day it was issued: the invoice email has just gone.
             if (before > 0 && inv.IssuedOn < today && inv.DueOn >= today && inv.DueOn <= today.AddDays(before))
             {
-                var subject = $"Reminder: invoice {inv.Number} is due on {inv.DueOn:d MMM yyyy}";
-                if (!await AlreadyNotifiedAsync(sub, "billing.invoice.reminder", subject, ct))
+                if (!await AlreadyNotifiedAsync(sub, "billing.invoice.reminder", inv.Number, ct))
                 {
-                    await NotifyAsync(sub, "billing.invoice.reminder", subject,
-                        $"Invoice {inv.Number} ({inv.Currency} {inv.Balance:N2}) is due on {inv.DueOn:d MMM yyyy}. {link} If you have already paid, thank you, and please ignore this reminder.", ct);
+                    await NotifyAsync(sub, "billing.invoice.reminder", new Dictionary<string, string?>
+                    {
+                        ["invoice"] = inv.Number, ["amount"] = $"{inv.Currency} {inv.Balance:N2}", ["due"] = inv.DueOn.ToString("d MMM yyyy"), ["link"] = $"{PortalUrl}/billing",
+                        ["payment_instructions"] = _options.PaymentInstructions,
+                    }, ct, inv.Number);
                     sent++;
                 }
             }
@@ -168,11 +179,13 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             var readOnlyOn = inv.DueOn.AddDays((sub.GraceDaysOverride ?? _options.GraceDays) + 1);
             if (final > 0 && inv.DueOn < today && readOnlyOn > today && readOnlyOn <= today.AddDays(final))
             {
-                var subject = $"Final notice: invoice {inv.Number} is overdue";
-                if (!await AlreadyNotifiedAsync(sub, "billing.final_notice", subject, ct))
+                if (!await AlreadyNotifiedAsync(sub, "billing.final_notice", inv.Number, ct))
                 {
-                    await NotifyAsync(sub, "billing.final_notice", subject,
-                        $"Invoice {inv.Number} ({inv.Currency} {inv.Balance:N2}) was due on {inv.DueOn:d MMM yyyy} and is still unpaid. Unless it is paid, your account becomes read-only on {readOnlyOn:d MMM yyyy}: you can still sign in and export, but not run payroll. {link}", ct);
+                    await NotifyAsync(sub, "billing.final_notice", new Dictionary<string, string?>
+                    {
+                        ["invoice"] = inv.Number, ["amount"] = $"{inv.Currency} {inv.Balance:N2}", ["due"] = inv.DueOn.ToString("d MMM yyyy"), ["read_only_on"] = readOnlyOn.ToString("d MMM yyyy"),
+                        ["link"] = $"{PortalUrl}/billing", ["payment_instructions"] = _options.PaymentInstructions,
+                    }, ct, inv.Number);
                     Audit(sub.TenantId, "billing.final_notice", sub.Id, new { inv.Number, readOnlyOn });
                     sent++;
                 }
@@ -226,8 +239,11 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         db.SubscriptionInvoices.Add(inv);
         Audit(sub.TenantId, "billing.invoice.issued", inv.Id, new { inv.Number, inv.Total, term = $"{start:yyyy-MM-dd}/{end:yyyy-MM-dd}", interval = sub.Interval.ToString() });
         if (total > 0)
-            await NotifyAsync(sub, "billing.invoice", $"Ecosys Payroll invoice {inv.Number}",
-                $"Invoice {inv.Number} for {inv.Currency} {inv.Total:N2} covers the {plan.Name} base fee for {start:d MMM yyyy} – {end:d MMM yyyy}, paid in advance, and is due by {inv.DueOn:d MMM yyyy}. {_options.PaymentInstructions}", ct);
+            await NotifyAsync(sub, "billing.invoice.term", new Dictionary<string, string?>
+            {
+                ["invoice"] = inv.Number, ["amount"] = $"{inv.Currency} {inv.Total:N2}", ["plan"] = plan.Name, ["period"] = $"{start:d MMM yyyy} – {end:d MMM yyyy}",
+                ["due"] = inv.DueOn.ToString("d MMM yyyy"), ["payment_instructions"] = _options.PaymentInstructions,
+            }, ct);
         return true;
     }
 
@@ -250,8 +266,11 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         db.SubscriptionInvoices.Add(inv);
         Audit(sub.TenantId, "billing.invoice.issued", inv.Id, new { inv.Number, inv.Total, headcount });
         if (total > 0)
-            await NotifyAsync(sub, "billing.invoice", $"Ecosys Payroll invoice {inv.Number}",
-                $"Invoice {inv.Number} for {start:d MMM} – {end:d MMM yyyy} is ready: {inv.Currency} {total:N2} including VAT, due {inv.DueOn:d MMM yyyy}. View or download it at {PortalUrl}/billing. {_options.PaymentInstructions}", ct);
+            await NotifyAsync(sub, "billing.invoice", new Dictionary<string, string?>
+            {
+                ["invoice"] = inv.Number, ["period"] = $"{start:d MMM} – {end:d MMM yyyy}", ["amount"] = $"{inv.Currency} {total:N2}", ["due"] = inv.DueOn.ToString("d MMM yyyy"),
+                ["link"] = $"{PortalUrl}/billing", ["payment_instructions"] = _options.PaymentInstructions,
+            }, ct);
         return true;
     }
 
@@ -307,8 +326,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             sub.Status = SubscriptionStatus.Active; sub.SuspendedAt = null; sub.SuspensionReason = null;
             if (sub.CurrentPeriodEnd is { } end && end < today) { sub.CurrentPeriodStart = today; sub.CurrentPeriodEnd = today.AddMonths(1).AddDays(-1); }
             Audit(sub.TenantId, "billing.reinstated", sub.Id);
-            await NotifyAsync(sub, "billing.reinstated", "Thank you, your payment is recorded",
-                "Your payment has been recorded and your Ecosys Payroll account is in good standing.", ct);
+            await NotifyAsync(sub, "billing.reinstated", new Dictionary<string, string?>(), ct);
             await db.SaveChangesAsync(ct);
         }
     }
@@ -346,15 +364,16 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         {
             sub.Status = SubscriptionStatus.Cancelled; sub.CancelledAt = DateTimeOffset.UtcNow; sub.CancelAtPeriodEnd = false;
             Audit(tenantId, "billing.subscription.cancelled", sub.Id, new { reason = sub.CancellationReason, immediately = true });
-            await NotifyAsync(sub, "billing.cancelled", "Your Ecosys Payroll subscription has ended",
-                $"Your subscription was cancelled: {sub.CancellationReason}. The account is now read-only: you can still sign in and export your records. Contact {_options.SupportEmail ?? "support"} to reopen it.", ct);
+            await NotifyAsync(sub, "billing.cancelled", new Dictionary<string, string?>
+            {
+                ["details"] = $"Your subscription was cancelled: {sub.CancellationReason}. The account is now read-only.", ["reopen_sentence"] = $". Contact {_options.SupportEmail ?? "support"} to reopen it.",
+            }, ct);
         }
         else
         {
             sub.CancelAtPeriodEnd = true;
             Audit(tenantId, "billing.subscription.cancel_scheduled", sub.Id, new { reason = sub.CancellationReason, endsOn = sub.PaidThrough });
-            await NotifyAsync(sub, "billing.cancel_scheduled", "Your Ecosys Payroll subscription will end",
-                $"Your subscription will end on {sub.PaidThrough:d MMM yyyy}: {sub.CancellationReason}. Everything works until then; afterwards the account becomes read-only and your records stay available to export.", ct);
+            await NotifyAsync(sub, "billing.cancel_scheduled", new Dictionary<string, string?> { ["ends_on"] = sub.PaidThrough?.ToString("d MMM yyyy"), ["reason"] = sub.CancellationReason }, ct);
         }
         await db.SaveChangesAsync(ct);
         return sub;
@@ -389,8 +408,10 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         if (string.IsNullOrWhiteSpace(reason)) throw new DomainException("Give a reason for suspending the account.", "VALIDATION");
         if (sub.IsReadOnly) throw new InvalidStateException("The account is already read-only.");
         Suspend(sub, reason.Trim());
-        await NotifyAsync(sub, "billing.suspended", "Your Ecosys Payroll account is read-only",
-            $"Your account has been made read-only: {reason.Trim()}. You can still sign in and export your data. Contact {_options.SupportEmail ?? "support"} if you have questions.", ct);
+        await NotifyAsync(sub, "billing.suspended", new Dictionary<string, string?>
+        {
+            ["reason_sentence"] = $"Your account has been made read-only: {reason.Trim()}.", ["next_step"] = $"Contact {_options.SupportEmail ?? "support"} if you have questions.",
+        }, ct);
         await db.SaveChangesAsync(ct);
         return sub;
     }
@@ -470,14 +491,12 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             IpAddress = tenant.IpAddress,
         });
 
-    private static string TrialEndingSubject(DateOnly trialEnd) => $"Your Ecosys Payroll trial ends on {trialEnd:d MMMM}";
-
-    /// <summary>Reminders carry their date in the subject, so each is sent once, and an extended trial gets a fresh one.</summary>
-    private Task<bool> AlreadyNotifiedAsync(Subscription sub, string template, string subject, CancellationToken ct) =>
-        db.NotificationMessages.AnyAsync(m => m.TenantId == sub.TenantId && m.Template == template && m.EntityId == sub.Id && m.Subject == subject, ct);
+    /// <summary>Whether this reminder went already: by its dedupe key (the invoice, the trial's end date), never the subject, which a template can change.</summary>
+    private Task<bool> AlreadyNotifiedAsync(Subscription sub, string template, string dedupeKey, CancellationToken ct) =>
+        db.NotificationMessages.AnyAsync(m => m.TenantId == sub.TenantId && m.Template == template && m.EntityId == sub.Id && m.DedupeKey == dedupeKey, ct);
 
     /// <summary>Billing mail goes to the billing contact, or to the tenant administrators when none is set. Never contains payroll figures.</summary>
-    private async Task NotifyAsync(Subscription sub, string template, string subject, string body, CancellationToken ct)
+    private async Task NotifyAsync(Subscription sub, string key, Dictionary<string, string?> values, CancellationToken ct, string? dedupeKey = null)
     {
         var recipients = new List<(string Email, string? Name)>();
         if (!string.IsNullOrWhiteSpace(sub.BillingEmail)) recipients.Add((sub.BillingEmail, sub.BillingName));
@@ -485,11 +504,14 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             recipients.AddRange((await db.Users.Where(u => u.TenantId == sub.TenantId && u.IsActive).ToListAsync(ct))
                 .Where(u => u.Roles.Contains(Roles.TenantAdministrator)).Select(u => (u.Email, (string?)u.DisplayName)));
         foreach (var (email, name) in recipients)
+        {
+            var r = templates.Render(key, sub.TenantId, name, values);
             db.NotificationMessages.Add(new NotificationMessage
             {
-                TenantId = sub.TenantId, Channel = NotificationChannel.Email, Recipient = email, RecipientName = name, Template = template, Subject = subject, Body = body,
-                EntityType = nameof(Subscription), EntityId = sub.Id, NextAttemptAt = DateTimeOffset.UtcNow,
+                TenantId = sub.TenantId, Channel = NotificationChannel.Email, Recipient = email, RecipientName = name, Template = r.OutboxTemplate, Subject = r.Subject, Body = r.Body,
+                EntityType = nameof(Subscription), EntityId = sub.Id, NextAttemptAt = DateTimeOffset.UtcNow, DedupeKey = dedupeKey,
             });
+        }
     }
 }
 

@@ -275,6 +275,7 @@ public static partial class PlatformEndpoints
         g.MapCrm();
         g.MapFinance();
         g.MapDocuments();
+        g.MapEmailTemplates();
         g.MapSecurity();
         g.MapMonitoring();
         g.MapReferenceData();
@@ -413,10 +414,10 @@ public static partial class PlatformEndpoints
         }
         var admin = await db.Users.FirstAsync(u => u.Id == r.AdminUserId, ct);
         var link = PasswordResetEndpoints.IssueLink(admin, config, DateTimeOffset.UtcNow, PasswordResetEndpoints.InvitationLifetime);
-        notify.Enqueue(NotificationChannel.Email, admin.Email, admin.DisplayName, "platform.welcome", $"Welcome to Ecosys Payroll: set up {req.OrganisationName.Trim()}",
-            $"Hello {admin.DisplayName.Split(' ')[0]},\n\nYour organisation {req.OrganisationName.Trim()} is ready on Ecosys Payroll. Your organisation code is '{r.Slug}'.\n\n"
-            + $"Choose your password here: {link}\n\nThe link works once, for {PasswordResetEndpoints.InvitationLifetime.TotalDays:0} days. After that you'll set up two-step verification and can start adding your company details and employees.",
-            nameof(Domain.Identity.User), admin.Id, r.TenantId);
+        notify.Send(NotificationChannel.Email, admin.Email, admin.DisplayName, "platform.welcome", new Dictionary<string, string?>
+        {
+            ["organisation"] = req.OrganisationName.Trim(), ["organisation_code"] = r.Slug, ["link"] = link, ["days"] = PasswordResetEndpoints.InvitationLifetime.TotalDays.ToString("0"),
+        }, nameof(Domain.Identity.User), admin.Id, r.TenantId);
         await db.SaveChangesAsync(ct);
         return new ConsoleProvisioned(r.TenantId, r.Slug, r.AdminEmail, link);
     }

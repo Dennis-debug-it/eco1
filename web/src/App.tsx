@@ -59,6 +59,7 @@ import LeadsPage from './pages/operator/Leads'
 import LeadDetailPage from './pages/operator/LeadDetail'
 import QuotationsPage from './pages/operator/Quotations'
 import RolloutsPage from './pages/operator/Rollouts'
+import EmailTemplatesPage from './pages/operator/EmailTemplates'
 import { NavGroups, type NavGroup } from './components/NavGroups'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
@@ -142,6 +143,7 @@ export default function App() {
     { id: 'settings', label: 'Settings', icon: 'settings', items: [
       { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage) },
       { to: '/operator/email', label: 'Email delivery', show: can(PP.ConfigManage) },
+      { to: '/operator/email-templates', label: 'Email templates', show: can(PP.ConfigManage) },
       { to: '/operator/documents', label: 'Document designer', show: can(PP.ConfigManage) },
       { to: '/operator/rollouts', label: 'Feature rollouts', show: can(PP.ConfigManage) },
       { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage) },
@@ -240,6 +242,7 @@ export default function App() {
           <Route path="/help" element={<HelpSupportPage />} />
           <Route path="/operator/data" element={<DataManagementPage />} />
           <Route path="/operator/email" element={<EmailDeliveryPage />} />
+          <Route path="/operator/email-templates" element={<EmailTemplatesPage />} />
           <Route path="/operator/finance/expenses" element={<PlatformExpensesPage />} />
           <Route path="/operator/finance/pnl" element={<ProfitLossPage />} />
           <Route path="/operator/documents" element={<DocumentDesignerPage />} />

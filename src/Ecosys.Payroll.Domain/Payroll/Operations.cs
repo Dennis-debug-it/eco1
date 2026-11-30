@@ -50,4 +50,6 @@ public class NotificationMessage : TenantEntity
     public string? AttachmentContent { get; set; }
     /// <summary>True when <see cref="AttachmentContent"/> holds base64 bytes (e.g. a PDF) rather than text.</summary>
     public bool AttachmentIsBase64 { get; set; }
+    /// <summary>What makes a reminder "the same one" (an invoice number, a trial's end date), so editing a template's subject never resends it.</summary>
+    public string? DedupeKey { get; set; }
 }

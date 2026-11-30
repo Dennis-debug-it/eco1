@@ -440,9 +440,7 @@ public static class HrEndpoints
     private static async Task NotifyHiringManagerAsync(PayrollDbContext db, NotificationService notify, JobRequisition r, CancellationToken ct)
     {
         if (r.HiringManagerEmployeeId is not { } id || await db.Employees.Where(e => e.Id == id).Select(e => new { e.Email, e.FirstName }).FirstOrDefaultAsync(ct) is not { Email: { Length: > 0 } email } m) return;
-        notify.Enqueue(NotificationChannel.Email, email, m.FirstName, "recruitment.hiring_manager", $"You are the hiring manager for {r.Title}",
-            $"Hello {m.FirstName}, you are the hiring manager for {r.Title} ({r.Reference}). You can follow the candidates, schedule interviews and record feedback under Recruitment in Ecosys.",
-            nameof(JobRequisition), r.Id);
+        notify.Send(NotificationChannel.Email, email, m.FirstName, "recruitment.hiring_manager", new Dictionary<string, string?> { ["job"] = r.Title, ["reference"] = r.Reference }, nameof(JobRequisition), r.Id);
     }
 
     // =====================================================================================
@@ -522,9 +520,7 @@ public static class HrEndpoints
     private static void NotifyShared(NotificationService notify, Employee emp, EmployeeDocument doc)
     {
         if (string.IsNullOrWhiteSpace(emp.Email)) return;
-        notify.Enqueue(NotificationChannel.Email, emp.Email, emp.FirstName, "document.shared", "A document was added to your employee file",
-            $"Hello {emp.FirstName}, a document has been added to your employee file. Sign in to Ecosys and open My documents to read it.",
-            nameof(EmployeeDocument), doc.Id);
+        notify.Send(NotificationChannel.Email, emp.Email, emp.FirstName, "document.shared", new Dictionary<string, string?>(), nameof(EmployeeDocument), doc.Id);
     }
 
     // =====================================================================================

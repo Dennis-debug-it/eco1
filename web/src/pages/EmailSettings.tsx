@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api, fmt } from '../lib/api'
 import { Badge, ErrorBox, Field, Loading, PageHead, PasswordInput } from '../components/ui'
+import { EmailTemplateEditor } from '../components/EmailTemplateEditor'
 
 type Security = 'StartTls' | 'SslOnConnect' | 'None'
 type View = {
@@ -39,6 +40,10 @@ export default function EmailSettingsPage() {
             </div>
           </div>
         </div>
+        <h2 style={{ margin: '24px 0 4px' }}>Wording of emails to your people</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>Reword payslip, leave, document, payroll approval and recruitment emails in your organisation's own tone. Until you do, they use Ecosys's wording.
+          Pay figures are never offered as fields, and sign-in and security emails always use Ecosys's wording.</p>
+        <EmailTemplateEditor baseUrl="/api/payroll/organisation/email/templates" mode="organisation" />
       </>}
     </>
   )

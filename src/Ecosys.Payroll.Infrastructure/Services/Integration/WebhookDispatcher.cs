@@ -79,7 +79,7 @@ public sealed class HttpWebhookSender : IWebhookSender, IDisposable
 /// Turns saved events into deliveries for every webhook listening, then sends what is due. A failed delivery is
 /// retried over about eleven hours; an endpoint whose deliveries keep failing is switched off and administrators are told.
 /// </summary>
-public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<WebhookDispatcher> log, IConfiguration config, JobMonitor monitor) : BackgroundService
+public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<WebhookDispatcher> log, IConfiguration config, JobMonitor monitor, EmailTemplateService templates) : BackgroundService
 {
     /// <summary>Wait before each retry: 30 s, 2 min, 10 min, 30 min, 1 h, 3 h, 6 h. Eight attempts in all.</summary>
     public static readonly TimeSpan[] Backoff =
@@ -204,13 +204,13 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
         var admins = (await db.Users.Where(u => u.TenantId == w.TenantId && u.IsActive).ToListAsync(ct)).Where(u => u.Roles.Contains(Roles.TenantAdministrator));
         var portal = config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
         foreach (var u in admins)
+        {
+            var r = templates.Render("integration.webhook.disabled", w.TenantId, u.DisplayName, new Dictionary<string, string?> { ["webhook"] = w.Name, ["url"] = w.Url, ["link"] = $"{portal}/integrations" });
             db.NotificationMessages.Add(new NotificationMessage
             {
-                TenantId = w.TenantId, Channel = NotificationChannel.Email, Recipient = u.Email, RecipientName = u.DisplayName, Template = "integration.webhook.disabled",
-                Subject = $"Webhook \"{w.Name}\" was switched off",
-                Body = $"Ecosys Payroll could not deliver events to {w.Url} after repeated attempts, so the webhook \"{w.Name}\" has been switched off. "
-                     + $"Check the receiving system, then switch the webhook back on under Settings, Integrations at {portal}/integrations. Events waiting to be sent will go out then.",
+                TenantId = w.TenantId, Channel = NotificationChannel.Email, Recipient = u.Email, RecipientName = u.DisplayName, Template = r.OutboxTemplate, Subject = r.Subject, Body = r.Body,
                 EntityType = nameof(WebhookEndpoint), EntityId = w.Id, NextAttemptAt = DateTimeOffset.UtcNow,
             });
+        }
     }
 }

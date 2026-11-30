@@ -104,6 +104,9 @@ public static partial class DocumentMerge
     public static string Apply(string? text, IReadOnlyDictionary<string, string?> values) =>
         string.IsNullOrEmpty(text) ? "" : FieldRx().Replace(text, m => values.TryGetValue(m.Groups[1].Value, out var v) && v is not null ? v : m.Value);
 
+    /// <summary>The merge fields a text uses.</summary>
+    public static HashSet<string> FieldsIn(string? text) => string.IsNullOrEmpty(text) ? [] : FieldRx().Matches(text).Select(m => m.Groups[1].Value).ToHashSet();
+
     [GeneratedRegex(@"\{([a-z_]+)\}")]
     private static partial Regex FieldRx();
 }

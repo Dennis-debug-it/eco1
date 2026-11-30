@@ -68,15 +68,13 @@ public static partial class PlatformEndpoints
             else { u.Roles = [.. u.Roles, Roles.TenantAdministrator]; u.RotateSecurityStamp(); }
 
             TenantAudit(db, ctx, id, "tenant.admin.added", new { email, existingAccount = link is null, reason = b.Reason.Trim() });
-            notify.Enqueue(NotificationChannel.Email, email, u.DisplayName, "tenant.admin.added", $"You are now an administrator of {t.Name} on Ecosys Payroll",
-                link is null
-                    ? $"Ecosys support made you an administrator of {t.Name} (organisation code '{t.Slug}'). Sign in as usual; you'll be asked to set up an authenticator app if you haven't yet."
-                    : $"Ecosys support opened an administrator account for you in {t.Name} (organisation code '{t.Slug}'). Choose your password here: {link} . The link works once, for {PasswordResetEndpoints.InvitationLifetime.TotalDays:0} days. You'll then set up an authenticator app.",
-                nameof(User), u.Id, id);
+            notify.Send(NotificationChannel.Email, email, u.DisplayName, link is null ? "tenant.admin.added" : "tenant.admin.invited", new Dictionary<string, string?>
+            {
+                ["organisation"] = t.Name, ["organisation_code"] = t.Slug, ["link"] = link, ["days"] = PasswordResetEndpoints.InvitationLifetime.TotalDays.ToString("0"),
+            }, nameof(User), u.Id, id);
             foreach (var admin in users.Where(x => x.IsActive && x.Id != u.Id && x.Roles.Contains(Roles.TenantAdministrator)))
-                notify.Enqueue(NotificationChannel.Email, admin.Email, admin.DisplayName, "tenant.admin.added.notice", $"A new administrator was added to {t.Name}",
-                    $"Ecosys support added {u.DisplayName} ({email}) as an administrator of {t.Name}. Reason given: {b.Reason.Trim()}. If your organisation didn't ask for this, remove their administrator role under Settings and contact Ecosys support.",
-                    nameof(User), u.Id, id);
+                notify.Send(NotificationChannel.Email, admin.Email, admin.DisplayName, "tenant.admin.added.notice",
+                    new Dictionary<string, string?> { ["organisation"] = t.Name, ["new_admin"] = u.DisplayName, ["new_admin_email"] = email, ["reason"] = b.Reason.Trim() }, nameof(User), u.Id, id);
             await db.SaveChangesAsync(ct);
             if (link is not null && env.IsDevelopment()) logs.CreateLogger("Platform").LogInformation("Administrator invitation link for {Email} in {Slug}: {Link}", email, t.Slug, link);
             return Results.Ok(new { userId = u.Id, email, invited = link is not null });
