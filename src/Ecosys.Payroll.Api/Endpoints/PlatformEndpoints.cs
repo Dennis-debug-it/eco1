@@ -43,7 +43,8 @@ public static partial class PlatformEndpoints
             // Operator accounts live in the platform organisation; an operator role anywhere else grants nothing.
             if (!await db.Tenants.AnyAsync(t => t.Id == ctx.TenantId && t.Slug == PlatformAdminProvisioner.PlatformSlug, c.HttpContext.RequestAborted))
                 throw new ForbiddenException("Platform operators only.");
-            db.IgnoreTenantFilter = true;
+            // The console works across organisations; isolation comes back on when the request is done.
+            using var isolationOff = db.SuppressTenantIsolation();
             return await next(c);
         });
 
@@ -164,7 +165,6 @@ public static partial class PlatformEndpoints
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var r = await provisioner.ProvisionAsync(new TenantProvisionRequest(req.OrganisationName, req.Slug, string.IsNullOrWhiteSpace(req.LegalEntityName) ? req.OrganisationName : req.LegalEntityName,
                 req.KraPin, req.AdminEmail, req.AdminName), ct);
-            db.IgnoreTenantFilter = true;
             if (!string.IsNullOrWhiteSpace(req.PlanCode))
             {
                 if (req.Trial) { await billing.StartTrialAsync(r.TenantId, req.PlanCode, req.OrganisationName.Trim(), r.AdminEmail, BusinessClock.Today(), ct); await db.SaveChangesAsync(ct); }

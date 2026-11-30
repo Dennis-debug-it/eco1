@@ -62,10 +62,20 @@ The command prints a one-time password. Give it to the administrator in person o
 
 | Secret | If lost | If leaked |
 |---|---|---|
-| `PAYROLL_ENCRYPTION_KEY` | Bank account numbers, KRA PINs and MFA secrets in the database **and in every backup** become unreadable. Keep two copies off the server. | Rotate it: re-encrypt the fields with a new key during a maintenance window. Treat it as a breach (see section 7). |
+| `PAYROLL_ENCRYPTION_KEY` | Bank account numbers, KRA PINs and MFA secrets in the database **and in every backup** become unreadable. Keep two copies off the server. | Rotate it (below). Treat it as a breach (see section 7). |
 | `BACKUP_PASSPHRASE` | Backups can't be restored. | Re-encrypt the off-site copies with a new passphrase. |
 | `AUTH_SIGNING_KEY` | Everyone signs in again. | Change it; every session ends. |
 | `POSTGRES_PASSWORD` | Reset it from inside the db container. | Change it in PostgreSQL and in `.env`. |
+
+### Rotating the encryption key
+
+Encrypted values record which key version wrote them (`enc:v1:…`, `enc:v2:…`), so a new key can be brought in without downtime:
+
+1. Generate a key (`openssl rand -base64 32`) and add it as `Payroll__Encryption__Keys__2`, keeping the existing key. Set `Payroll__Encryption__CurrentVersion=2` and restart. New values are now written with key 2; old ones still read with key 1.
+2. Run `docker compose run --rm payroll rotate-encryption`. It rewrites every encrypted column under key 2 and reports anything still on an older key.
+3. When it reports nothing left, take a backup, then remove key 1 from the configuration. Keep key 1 with the backups made before the rotation: they still need it.
+
+After the first rotation every value carries a version, so set `Payroll__Encryption__RejectPlaintext=true`: an unencrypted value in an encrypted column is then an error instead of being read as old plaintext.
 
 ## 4. Backups
 
@@ -277,6 +287,10 @@ Every operator and billing action is written to the customer's own audit log, so
 ### More than one application server
 
 Each server caches a customer's plan and status for up to 30 seconds, so a change made on one server reaches the others within that time. The billing cycle can run on several servers at once without double-billing (one invoice per subscription per period is enforced by the database). Running it on one server is enough: set `Saas__BillingJobEnabled=false` on the others.
+
+Notifications and webhooks are safe to dispatch from every server: each message is claimed by one server before it is sent, and a claim lapses after five minutes if that server stops, so the message is then sent by another (the notification provider and webhook receivers deduplicate on the message or delivery id). Database migrations at start-up are serialised by a lock on the migrations table, so a rolling deploy can start several servers at once; to migrate from a release step instead, set `Payroll__MigrateOnStartup=false`.
+
+**Behind a load balancer or proxy.** With `Payroll__BehindProxy=true` the client address (for the sign-in throttle and the audit log) is taken from `X-Forwarded-For`, but only when the request comes from a trusted proxy. By default that means a private or loopback address (a proxy on the same Docker network, as in `docker-compose.prod.yml`). If the proxy reaches the application from a public address, list it with `Payroll__KnownProxies=203.0.113.10` (comma-separated addresses) or `Payroll__KnownNetworks=203.0.113.0/28` (CIDR). Never publish the application port itself to the internet.
 
 
 

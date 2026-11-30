@@ -1,5 +1,5 @@
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
-import { api, ApiError, fmt } from '../lib/api'
+import { api, ApiError, fmt, saveBlob, type PreviewRequest } from '../lib/api'
 
 export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
@@ -152,9 +152,67 @@ export function UploadButton({ label = 'Upload', url, extra, onDone, accept = '.
   )
 }
 
+/** Opens a stored file in the viewer; the viewer's Download button saves it. */
 export function FileLink({ id, label = 'View' }: { id?: string | null; label?: string }) {
   if (!id) return null
-  return <button className="btn sm" onClick={() => api.download(`/api/payroll/files/${id}`)}>{label}</button>
+  return <button className="btn sm" onClick={() => api.preview(`/api/payroll/files/${id}?view=true`, `/api/payroll/files/${id}`)}>{label}</button>
+}
+
+type Preview = { name: string; kind: 'pdf' | 'image' | 'other'; src?: string; blob: Blob; downloadUrl?: string }
+
+/**
+ * Only PDFs and raster images are shown inline, recognised by their first bytes rather than by name or declared type, so an
+ * uploaded HTML or SVG file can never run inside the app. Everything else (Word, Excel, CSV) is offered as a download.
+ */
+async function sniff(blob: Blob): Promise<{ kind: Preview['kind']; type?: string }> {
+  const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  const starts = (...bytes: number[]) => bytes.every((x, i) => b[i] === x)
+  if (starts(0x25, 0x50, 0x44, 0x46)) return { kind: 'pdf', type: 'application/pdf' }
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return { kind: 'image', type: 'image/png' }
+  if (starts(0xff, 0xd8, 0xff)) return { kind: 'image', type: 'image/jpeg' }
+  if (starts(0x47, 0x49, 0x46, 0x38)) return { kind: 'image', type: 'image/gif' }
+  if (starts(0x52, 0x49, 0x46, 0x46) && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { kind: 'image', type: 'image/webp' }
+  return { kind: 'other' }
+}
+
+/** Mounted once in the app shell; shows documents requested with api.preview. */
+export function FilePreviewHost() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const [doc, setDoc] = useState<Preview | null>(null)
+  useEffect(() => {
+    const open = async (e: Event) => {
+      const { url, downloadUrl } = (e as CustomEvent<PreviewRequest>).detail
+      setError(null); setBusy(true)
+      try {
+        const { blob, name } = await api.fetchFile(url)
+        const { kind, type } = await sniff(blob)
+        const typed = type ? new Blob([blob], { type }) : blob
+        setDoc(d => { if (d?.src) URL.revokeObjectURL(d.src); return { name, kind, blob: typed, downloadUrl, src: kind === 'other' ? undefined : URL.createObjectURL(typed) } })
+      } catch (err) { setError(err) } finally { setBusy(false) }
+    }
+    window.addEventListener('ecosys:preview', open)
+    return () => window.removeEventListener('ecosys:preview', open)
+  }, [])
+  const close = () => { setDoc(d => { if (d?.src) URL.revokeObjectURL(d.src); return null }); setError(null) }
+  const save = async () => {
+    if (!doc) return
+    try { if (doc.downloadUrl) await api.download(doc.downloadUrl); else saveBlob(doc.blob, doc.name) } catch (err) { setError(err) }
+  }
+  if (busy && !doc) return <div className="modal-backdrop"><div className="modal" role="status"><Loading /></div></div>
+  if (!doc && !error) return null
+  return (
+    <Modal title={doc?.name ?? 'Document'} onClose={close} width={doc?.kind === 'other' ? 520 : 1000}>
+      <ErrorBox error={error} />
+      {doc?.kind === 'pdf' && <iframe className="doc-preview" src={doc.src} title={doc.name} />}
+      {doc?.kind === 'image' && <div className="doc-preview image"><img src={doc.src} alt={doc.name} /></div>}
+      {doc?.kind === 'other' && <p className="muted">This file type can't be shown here. Download it to open it on your device.</p>}
+      <div className="actions" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+        <button className="btn" onClick={close}>Close</button>
+        {doc && <button className="btn primary" onClick={save}>Download</button>}
+      </div>
+    </Modal>
+  )
 }
 
 export const Stars = ({ value }: { value?: number | null }) => value == null ? <span className="muted">—</span> : <span aria-label={`${value} of 5`}>{'★'.repeat(Math.round(value))}<span className="muted">{'★'.repeat(5 - Math.round(value))}</span> <span className="small">{Number(value).toFixed(value % 1 ? 2 : 0)}</span></span>

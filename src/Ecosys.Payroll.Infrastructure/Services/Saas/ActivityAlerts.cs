@@ -50,7 +50,7 @@ public sealed class ActivityAlertService(PayrollDbContext db, NotificationServic
     /// <summary>One pass. Returns how many alerts were raised or added to.</summary>
     public async Task<int> ScanAsync(DateTimeOffset now, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // works across every organisation
         var since = now.AddHours(-1);
         var today = DateOnly.FromDateTime(BusinessClock.ToLocal(now).DateTime);
         var names = await db.Tenants.ToDictionaryAsync(t => t.Id, t => (t.Name, t.Slug), ct);

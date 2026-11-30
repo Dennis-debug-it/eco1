@@ -71,7 +71,7 @@ public static partial class SignupEndpoints
                 req.OrganisationName ?? "", slug, string.IsNullOrWhiteSpace(req.LegalEntityName) ? req.OrganisationName ?? "" : req.LegalEntityName, req.KraPin ?? "",
                 req.AdminEmail ?? "", req.AdminName ?? "", Email: req.AdminEmail, Phone: req.Phone, PayDay: req.PayDay ?? 28, AdminPassword: req.Password), ct);
 
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var sub = await billing.StartTrialAsync(result.TenantId, planCode, req.OrganisationName!.Trim(), result.AdminEmail, today, ct);
             string? token = null;
             if (options.RequireEmailVerification)
@@ -99,7 +99,7 @@ public static partial class SignupEndpoints
         {
             if (!options.Enabled) return Results.NotFound();
             var hash = Hash(req.Token ?? "");
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var user = await db.Users.FirstOrDefaultAsync(u => u.EmailVerificationTokenHash == hash, ct);
             if (user is null || user.EmailVerificationExpiresAt < DateTimeOffset.UtcNow)
                 return Results.Json(new { title = "Link not valid", status = 400, code = "VERIFICATION_INVALID", detail = "This confirmation link has expired or was already used. Sign in to request a new one." }, statusCode: 400);
@@ -114,7 +114,7 @@ public static partial class SignupEndpoints
         g.MapPost("/resend", async (ResendVerificationRequest req, SaasOptions options, PayrollDbContext db, NotificationService notify, IConfiguration config, CancellationToken ct) =>
         {
             if (!options.Enabled) return Results.NotFound();
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Slug == (req.Organisation ?? "").Trim().ToLowerInvariant(), ct);
             var user = tenant is null ? null : await db.Users.FirstOrDefaultAsync(u => u.TenantId == tenant.Id && u.Email == (req.Email ?? "").Trim().ToLowerInvariant() && u.EmailVerificationTokenHash != null, ct);
             if (user is not null)

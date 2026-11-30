@@ -171,7 +171,7 @@ public sealed class IdempotencyMiddleware(RequestDelegate next, IServiceScopeFac
         // A separate unit of work, so the stored answer survives whatever the request itself does to its own context.
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var existing = await db.IdempotencyRecords.FirstOrDefaultAsync(r => r.ApiClientId == client && r.Key == key && r.ExpiresAt > DateTimeOffset.UtcNow, http.RequestAborted);
         if (existing is not null)
         {

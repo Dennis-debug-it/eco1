@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
+using Ecosys.Payroll.Domain.Payroll;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
@@ -15,7 +16,9 @@ public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, MeRes
 public sealed record MeResponse(Guid Id, string Email, string DisplayName, Guid TenantId, string TenantName, Guid? EmployeeId, IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, IReadOnlyList<Guid> LegalEntityIds, bool MfaEnabled = false, bool MfaRequired = false, bool MfaSatisfied = false, bool MustChangePassword = false, string? TenantSlug = null, SupportSessionInfo? Support = null, string? MfaMethod = null);
 public sealed record SupportSessionInfo(Guid GrantId, string OperatorName, string Scope, bool IncludesPay, DateTimeOffset ExpiresAt, bool BreakGlass);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
-public sealed record ResetPasswordRequest(string? NewPassword);
+/// <param name="Temporary">Issue a one-time password to hand over in person instead of emailing a link. Employee-only accounts.</param>
+public sealed record ResetPasswordRequest(bool Temporary = false);
+public sealed record DisableMfaRequest(string Code, string Password);
 public sealed record UpdateUserRequest(string DisplayName, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, bool IsActive, string? Phone = null);
 public sealed record CreateUserRequest(string Email, string DisplayName, string Password, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, string? Phone = null);
 public sealed record MfaCode(string Code);
@@ -35,7 +38,7 @@ public static class AuthEndpoints
         g.MapPost("/login", async (LoginRequest req, PayrollDbContext db, TokenService tokens, IConfiguration config, NotificationService notify, OneTimeCodes codes, CancellationToken ct) =>
         {
             if (config["Auth:Mode"] == "Ecosys") return Results.Problem("Local login is disabled; sign in through Ecosys identity.", statusCode: 400);
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var now = DateTimeOffset.UtcNow;
             var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Slug == (req.Tenant ?? "").ToLowerInvariant() && t.IsActive, ct);
             var user = tenant is null ? null : await db.Users.FirstOrDefaultAsync(u => u.TenantId == tenant.Id && u.Email == (req.Email ?? "").ToLowerInvariant() && u.IsActive, ct);
@@ -69,6 +72,7 @@ public static class AuthEndpoints
                 return response;
             }
 
+            if (tenant is null || user?.PasswordHash is null) PasswordHasher.SpendEquivalentTime(req.Password ?? ""); // same time as a real check
             if (tenant is null || user?.PasswordHash is null || !PasswordHasher.Verify(req.Password ?? "", user.PasswordHash))
                 return await FailAsync("auth.login.failed", Results.Problem("Invalid tenant, email or password.", statusCode: 401, title: "Unauthorised"));
             // Self-service sign-ups confirm their email before the first sign-in (checked after the password, so it reveals nothing).
@@ -222,26 +226,47 @@ public static class AuthEndpoints
             return Results.Ok(new LoginResponse(token, expires, Me(user, tenant, config, true)));
         }).RequireAuthorization();
 
-        g.MapPost("/mfa/disable", async (MfaCode body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        // Turning off the second factor needs the password as well as a code, signs out every session, and is refused where
+        // the role requires MFA (lost devices go through an administrator's reset instead).
+        g.MapPost("/mfa/disable", async (DisableMfaRequest body, ITenantContext ctx, PayrollDbContext db, TokenService tokens, SessionValidator sessions, NotificationService notify,
+            AuditService audit, IConfiguration config, CancellationToken ct) =>
         {
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
-            var ok = user.MfaEnabled && (user.MfaMethod == MfaMethod.Email ? OneTimeCodes.Consume(user, body.Code, DateTimeOffset.UtcNow) : Totp.Verify(user.MfaSecret!, body.Code, DateTimeOffset.UtcNow));
+            if (!user.MfaEnabled) return Results.Problem("Two-step verification is not turned on.", statusCode: 409);
+            if (MfaRequired(user, config))
+                return Results.Problem("Your role requires two-step verification, so it can't be turned off. If you've lost your device, ask an administrator to reset it.", statusCode: 403, title: "Two-step verification required");
+            if (user.PasswordHash is null || !PasswordHasher.Verify(body.Password ?? "", user.PasswordHash))
+                return Results.Problem("Your password is incorrect.", statusCode: 400, title: "Incorrect password");
+            var ok = user.MfaMethod == MfaMethod.Email ? OneTimeCodes.Consume(user, body.Code, DateTimeOffset.UtcNow) : Totp.Verify(user.MfaSecret!, body.Code, DateTimeOffset.UtcNow);
             if (!ok) return Results.Problem("The code is incorrect or has expired.", statusCode: 400);
-            user.MfaEnabled = false; user.MfaSecret = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
+            user.MfaEnabled = false; user.MfaSecret = null; user.LastTotpStep = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
+            user.RotateSecurityStamp(); // tokens that still say "mfa" must not outlive the second factor
             audit.Record("auth.mfa.disabled", nameof(User), user.Id);
+            notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.disabled", "Two-step verification was turned off",
+                $"Two-step verification was turned off for {user.Email} at {BusinessClock.ToLocal(DateTimeOffset.UtcNow):HH:mm} {BusinessClock.Abbreviation}, and every session was signed out. If this wasn't you, tell your administrator now.",
+                nameof(User), user.Id);
             await db.SaveChangesAsync(ct);
-            return Results.NoContent();
+            sessions.Invalidate(user.Id);
+            var tenant = await db.Tenants.FirstAsync(t => t.Id == user.TenantId, ct);
+            var (token, expires) = tokens.Issue(user, tenant, mfa: false);
+            return Results.Ok(new LoginResponse(token, expires, Me(user, tenant, config, false)));
         }).RequireAuthorization();
 
-        g.MapPost("/users/{id:guid}/mfa/reset", async (Guid id, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        g.MapPost("/users/{id:guid}/mfa/reset", async (Guid id, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, NotificationService notify, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             if (id == ctx.UserId) return Results.Problem("Use your own MFA settings to change your enrolment.", statusCode: 400);
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
             if (user.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
-            user.MfaEnabled = false; user.MfaSecret = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
+            RequireCanManage(ctx, user.Roles);
+            user.MfaEnabled = false; user.MfaSecret = null; user.LastTotpStep = null; user.MfaMethod = MfaMethod.Authenticator; OneTimeCodes.Clear(user);
+            user.RotateSecurityStamp();
             audit.Record("auth.mfa.reset", nameof(User), id, new { by = ctx.UserName });
+            notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.mfa.reset", "Your two-step verification was reset",
+                $"{ctx.UserName} reset two-step verification for {user.Email}, and every session was signed out. Sign in and set up two-step verification again. If you didn't ask for this, tell another administrator now.",
+                nameof(User), user.Id);
             await db.SaveChangesAsync(ct);
+            sessions.Invalidate(user.Id);
             return Results.NoContent();
         }).RequireAuthorization();
 
@@ -256,7 +281,9 @@ public static class AuthEndpoints
             ctx.Require(Permissions.OrganisationManage);
             var bad = req.Roles.Except(Roles.All).ToList();
             if (bad.Count > 0) return Results.Problem($"Unknown roles: {string.Join(", ", bad)}", statusCode: 400);
+            // Operator roles and operator accounts are managed only in the operator console.
             if (req.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
+            RequireCanManage(ctx, req.Roles);
             if (PasswordPolicy.Validate(req.Password, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (await db.Users.AnyAsync(x => x.Email == req.Email.ToLowerInvariant(), ct)) return Results.Problem("A user with that email already exists.", statusCode: 409);
@@ -276,8 +303,9 @@ public static class AuthEndpoints
             if (bad.Count > 0) return Results.Problem($"Unknown roles: {string.Join(", ", bad)}", statusCode: 400);
             // Operator roles and operator accounts are managed only in the operator console.
             if (u.Roles.Any(Roles.IsPlatform) || req.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
-            if (id == ctx.UserId && (!req.IsActive || !req.Roles.Contains(Roles.TenantAdministrator) && u.Roles.Contains(Roles.TenantAdministrator)))
-                return Results.Problem("You can't deactivate yourself or remove your own administrator role. Ask another administrator.", statusCode: 400);
+            RequireCanManage(ctx, u.Roles.Union(req.Roles));
+            if (id == ctx.UserId && (!req.IsActive || !u.Roles.Order().SequenceEqual(req.Roles.Order())))
+                return Results.Problem("You can't deactivate yourself or change your own roles. Ask another administrator.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (string.IsNullOrWhiteSpace(req.DisplayName)) return Results.Problem("Enter a display name.", statusCode: 400);
 
@@ -294,36 +322,64 @@ public static class AuthEndpoints
             return Results.NoContent();
         }).RequireAuthorization();
 
-        // Administrator reset: issues a one-time password the user must change at next sign-in.
-        g.MapPost("/users/{id:guid}/password", async (Guid id, ResetPasswordRequest body, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, CancellationToken ct) =>
+        // Administrator reset. Emails the user a single-use link to choose their own password: no administrator ever learns it,
+        // so a reset can't be used to sign in as someone else. For employee-only accounts (people without a work mailbox),
+        // a one-time password can instead be handed over in person; it must be changed at the next sign-in.
+        g.MapPost("/users/{id:guid}/password", async (Guid id, ResetPasswordRequest body, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions,
+            NotificationService notify, AuditService audit, IConfiguration config, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             if (id == ctx.UserId) return Results.Problem("Change your own password from your security settings.", statusCode: 400);
             var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
             if (u.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
-            var password = string.IsNullOrWhiteSpace(body.NewPassword) ? TemporaryPassword() : body.NewPassword;
-            if (PasswordPolicy.Validate(password, u.Email, u.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
-            u.PasswordHash = PasswordHasher.Hash(password);
-            u.MustChangePassword = true; u.FailedLoginCount = 0; u.LockedUntil = null; u.PasswordChangedAt = DateTimeOffset.UtcNow;
-            PasswordResetEndpoints.ClearResetToken(u);
-            u.RotateSecurityStamp();
-            audit.Record("auth.password.reset", nameof(User), u.Id, new { by = ctx.UserName });
+            RequireCanManage(ctx, u.Roles);
+            var now = DateTimeOffset.UtcNow;
+            var tenant = await db.Tenants.FirstAsync(t => t.Id == u.TenantId, ct);
+            u.FailedLoginCount = 0; u.LockedUntil = null;
+            u.RotateSecurityStamp(); // whoever holds a session now is signed out
+            if (body.Temporary)
+            {
+                if (!EmployeeOnly(u.Roles))
+                    return Results.Problem("Accounts with more than employee access get an emailed reset link, so that only their owner knows the password.", statusCode: 403, title: "Send a reset link instead");
+                var password = TemporaryPassword();
+                u.PasswordHash = PasswordHasher.Hash(password);
+                u.MustChangePassword = true; u.PasswordChangedAt = now;
+                PasswordResetEndpoints.ClearResetToken(u);
+                audit.Record("auth.password.reset", nameof(User), u.Id, new { by = ctx.UserName, method = "temporary" });
+                notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.admin", "Your Ecosys Payroll password was reset",
+                    $"{ctx.UserName} issued you a one-time password for {tenant.Name}. You'll choose your own when you sign in. If you didn't ask for this, tell your HR office.",
+                    nameof(User), u.Id);
+                await db.SaveChangesAsync(ct);
+                sessions.Invalidate(u.Id);
+                return Results.Ok(new { temporaryPassword = password });
+            }
+            var link = PasswordResetEndpoints.IssueLink(u, config, now);
+            audit.Record("auth.password.reset", nameof(User), u.Id, new { by = ctx.UserName, method = "link" });
+            notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, "auth.password.reset.link", "Reset your Ecosys Payroll password",
+                $"{ctx.UserName} started a password reset for {u.Email} in {tenant.Name} (organisation code '{tenant.Slug}'), and every session was signed out. Choose a new password here: {link} . " +
+                "The link works for one hour and only once. If you didn't ask for this, tell your administrator.",
+                nameof(User), u.Id);
             await db.SaveChangesAsync(ct);
             sessions.Invalidate(u.Id);
-            return Results.Ok(new { temporaryPassword = password });
+            return Results.Ok(new { emailedTo = u.Email });
         }).RequireAuthorization();
 
         g.MapPost("/users/{id:guid}/unlock", async (Guid id, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
+            RequireCanManage(ctx, u.Roles);
             u.LockedUntil = null; u.FailedLoginCount = 0;
             audit.Record("auth.unlocked", nameof(User), u.Id, new { by = ctx.UserName });
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).RequireAuthorization();
 
-        g.MapGet("/roles", () => Results.Ok(Roles.Tenant.Select(r => new { role = r, permissions = Permissions.ForRoles([r]).Order() }))).RequireAuthorization();
+        g.MapGet("/roles", (ITenantContext ctx) =>
+        {
+            ctx.Require(Permissions.OrganisationManage); // the full matrix is for the people who assign roles
+            return Results.Ok(Roles.Tenant.Select(r => new { role = r, permissions = Permissions.ForRoles([r]).Order() }));
+        }).RequireAuthorization();
     }
 
     public const string LoginRateLimit = "login";
@@ -337,16 +393,32 @@ public static class AuthEndpoints
         Results.Json(new { title = "Account temporarily locked", status = 429, code = "ACCOUNT_LOCKED",
             detail = $"Too many failed sign-in attempts. Try again in {Math.Max(1, (int)Math.Ceiling((until - now).TotalMinutes))} minute(s), or ask an administrator to unlock your account." }, statusCode: 429);
 
-    /// <summary>Four random words from a short list plus digits: easy to read out over the phone, ~40 bits.</summary>
+    /// <summary>Four random words from a short list plus four digits: easy to read out, ~31 bits. Single use, and sign-in locks after five misses.</summary>
     internal static string TemporaryPassword()
     {
         string[] words = ["acacia", "baobab", "cheetah", "dhow", "eland", "flamingo", "gazelle", "hornbill", "impala", "jacaranda", "kudu", "lake", "mango", "nyati", "oryx", "pelican", "rhino", "savanna", "tusker", "umbrella", "valley", "weaver", "zebra", "kestrel"];
         var pick = () => words[System.Security.Cryptography.RandomNumberGenerator.GetInt32(words.Length)];
-        return $"{pick()}-{pick()}-{pick()}-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(100, 1000)}";
+        return $"{pick()}-{pick()}-{pick()}-{pick()}-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000)}";
     }
+
+    /// <summary>An account with no access beyond self-service.</summary>
+    private static bool EmployeeOnly(IEnumerable<string> roles) => roles.All(r => r == Roles.Employee);
+
+    /// <summary>
+    /// Who may create, change, reset or unlock an account. Tenant administrators (users.manage) handle every account; other
+    /// holders of organisation.manage handle employee-only accounts, before and after the change.
+    /// </summary>
+    private static void RequireCanManage(ITenantContext ctx, IEnumerable<string> roles)
+    {
+        if (ctx.Has(Permissions.UsersManage) || EmployeeOnly(roles)) return;
+        throw new ForbiddenException("Only a tenant administrator can manage accounts with payroll, HR or administrator access.");
+    }
+
+    private static bool MfaRequired(User u, IConfiguration config) =>
+        config.GetValue("Auth:RequireMfaForPrivilegedRoles", true) && u.Roles.Intersect(Roles.Privileged).Any();
 
     private static MeResponse Me(User u, Domain.Organisation.Tenant t, IConfiguration config, bool mfaSatisfied) =>
         new(u.Id, u.Email, u.DisplayName, t.Id, t.Name, u.EmployeeId, u.Roles, Permissions.ForRoles(u.Roles).Order().ToList(), u.LegalEntityIds,
-            u.MfaEnabled, config.GetValue("Auth:RequireMfaForPrivilegedRoles", true) && u.Roles.Intersect(Roles.Privileged).Any(), mfaSatisfied, u.MustChangePassword, t.Slug,
+            u.MfaEnabled, MfaRequired(u, config), mfaSatisfied, u.MustChangePassword, t.Slug,
             MfaMethod: u.MfaEnabled ? u.MfaMethod.ToString() : null);
 }

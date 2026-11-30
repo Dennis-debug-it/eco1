@@ -93,7 +93,7 @@ public sealed class MpesaService(PayrollDbContext db, BillingService billing, IM
     /// <summary>A Paybill payment Safaricom reports. Safe to receive twice: the receipt is recorded once.</summary>
     public async Task<MpesaTransaction?> PaybillAsync(JsonElement p, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // a payment names its invoice, in whichever organisation
         var receipt = Str(p, "TransID");
         if (string.IsNullOrWhiteSpace(receipt) || await db.MpesaTransactions.AnyAsync(t => t.Receipt == receipt, ct)) return null;
         var tx = new MpesaTransaction
@@ -132,7 +132,7 @@ public sealed class MpesaService(PayrollDbContext db, BillingService billing, IM
     /// <summary>The result of a payment prompt: paid, cancelled on the phone, timed out.</summary>
     public async Task<MpesaTransaction?> PromptResultAsync(JsonElement body, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // a payment names its invoice, in whichever organisation
         var cb = body.GetProperty("Body").GetProperty("stkCallback");
         var checkout = cb.GetProperty("CheckoutRequestID").GetString();
         var tx = await db.MpesaTransactions.FirstOrDefaultAsync(t => t.CheckoutRequestId == checkout && t.Status == MpesaStatus.Pending, ct);
@@ -160,7 +160,7 @@ public sealed class MpesaService(PayrollDbContext db, BillingService billing, IM
     /// <summary>An operator matching a payment nobody could place.</summary>
     public async Task<MpesaTransaction> MatchAsync(Guid id, Guid invoiceId, string? by, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // a payment names its invoice, in whichever organisation
         var tx = await db.MpesaTransactions.FirstOrDefaultAsync(t => t.Id == id, ct) ?? throw new NotFoundException(nameof(MpesaTransaction), id);
         if (tx.Status != MpesaStatus.Unmatched) throw new InvalidStateException("Only an unmatched payment can be matched.");
         var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), invoiceId);

@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Hr;
 using Ecosys.Payroll.Domain.Identity;
@@ -69,6 +70,7 @@ public static class ContractEndpoints
             var form = await http.ReadFormAsync(ct);
             var file = form.Files.GetFile("file") ?? throw new DomainException("Choose the scanned, signed copy.", "VALIDATION");
             if (!DateOnly.TryParse(form["signedOn"].ToString(), out var signedOn)) throw new DomainException("Enter the date it was signed.", "VALIDATION");
+            Uploads.EnsureSize(file);
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
             return Results.Ok(await View(await svc.UploadSignedAsync(id, file.FileName, ms.ToArray(), signedOn, ct), svc, ct));

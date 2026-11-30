@@ -139,7 +139,7 @@ export default function BillingPage() {
               <td>{i.overdue ? <Badge status="Error">Overdue</Badge> : <Badge status={i.status} />}</td>
               <td style={{ whiteSpace: 'nowrap' }}>
                 {b.mpesa?.enabled && mpesaPrompt && i.status === 'Open' && i.balance > 0 && <><button className="btn sm primary" onClick={() => setMpesa(i)}>Pay with M-Pesa</button>{' '}</>}
-                <button className="btn sm" onClick={() => api.download(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button>
+                <button className="btn sm" onClick={() => api.preview(`/api/payroll/billing/invoices/${i.id}/pdf`)}>PDF</button>
               </td>
             </tr>)}</tbody>
           </table></div>

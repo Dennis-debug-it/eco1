@@ -45,29 +45,40 @@ function Documents() {
   const [expiring, setExpiring] = useState(false)
   const q = useQuery({ queryKey: ['documents', expiring], queryFn: () => api.get<Doc[]>(`/api/payroll/documents${expiring ? '?expiringWithinDays=60' : ''}`) })
   const [f, setF] = useState({ employeeId: '', category: 'Contract', title: '', issuedOn: '', expiresOn: '', visibleToEmployee: true })
+  // The title follows the chosen employee's job title until someone types their own.
+  const [titleEdited, setTitleEdited] = useState(false)
+  const employeeId = f.employeeId || emps.data?.[0]?.id || ''
+  const jobTitle = emps.data?.find(e => e.id === employeeId)?.jobTitle ?? ''
+  const title = titleEdited ? f.title : jobTitle
   const [file, setFile] = useState<File | null>(null)
   const upload = useMutation({
-    mutationFn: () => { const form = new FormData(); form.append('file', file!); form.append('meta', JSON.stringify({ ...f, employeeId: f.employeeId || emps.data?.[0]?.id, issuedOn: f.issuedOn || null, expiresOn: f.expiresOn || null })); return api.upload('/api/payroll/documents', form) },
-    onSuccess: () => { setFile(null); setF({ ...f, title: '' }); qc.invalidateQueries({ queryKey: ['documents'] }) },
+    mutationFn: () => { const form = new FormData(); form.append('file', file!); form.append('meta', JSON.stringify({ ...f, title, employeeId, issuedOn: f.issuedOn || null, expiresOn: f.expiresOn || null })); return api.upload('/api/payroll/documents', form) },
+    onSuccess: () => { setFile(null); setTitleEdited(false); setF({ ...f, title: '' }); qc.invalidateQueries({ queryKey: ['documents'] }) },
   })
+  const share = useMutation({ mutationFn: (d: Doc) => api.put(`/api/payroll/documents/${d.id}/visibility`, { visibleToEmployee: !d.visibleToEmployee }), onSuccess: () => qc.invalidateQueries({ queryKey: ['documents'] }) })
   const del = useMutation({ mutationFn: (id: string) => api.del(`/api/payroll/documents/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['documents'] }) })
   const soon = isoDate(60)
+  const disciplinary = f.category === 'Disciplinary'
   return (
     <div className="card">
       <div className="toolbar">
-        <select value={f.employeeId || emps.data?.[0]?.id} onChange={e => setF({ ...f, employeeId: e.target.value })} aria-label="Employee">{emps.data?.map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select>
+        <select value={employeeId} onChange={e => setF({ ...f, employeeId: e.target.value })} aria-label="Employee">{emps.data?.map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select>
         <select value={f.category} onChange={e => setF({ ...f, category: e.target.value })} aria-label="Category">{['Contract', 'Identification', 'KraPinCertificate', 'AcademicCertificate', 'ProfessionalCertificate', 'Medical', 'Disciplinary', 'Other'].map(c => <option key={c}>{c}</option>)}</select>
-        <input placeholder="Title" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} aria-label="Title" />
+        <input placeholder="Title" value={title} onChange={e => { setTitleEdited(true); setF({ ...f, title: e.target.value }) }} aria-label="Title" title={jobTitle ? `Filled in from the employee's job title (${jobTitle}). Type to change it.` : undefined} />
         <label className="small muted">Expires</label><input type="date" value={f.expiresOn} onChange={e => setF({ ...f, expiresOn: e.target.value })} aria-label="Expires" />
         <label className="small"><input type="checkbox" checked={f.visibleToEmployee} onChange={e => setF({ ...f, visibleToEmployee: e.target.checked })} /> Visible to employee</label>
         <input type="file" onChange={e => setFile(e.target.files?.[0] ?? null)} aria-label="File" />
-        <button className="btn primary" disabled={!file || !f.title || upload.isPending} onClick={() => upload.mutate()}>Upload</button>
+        <button className="btn primary" disabled={!file || !title.trim() || upload.isPending} onClick={() => upload.mutate()}>Upload</button>
       </div>
+      {disciplinary && <p className="small muted">{f.visibleToEmployee
+        ? 'The employee will see this in My documents and get an email saying a document was added (the email does not name it). Untick for internal material such as investigation notes.'
+        : 'Kept internal: only HR staff who handle cases can open it. You can share it later.'}</p>}
       <label className="field inline"><input type="checkbox" checked={expiring} onChange={e => setExpiring(e.target.checked)} /> Expiring within 60 days</label>
-      <ErrorBox error={q.error ?? upload.error ?? del.error} />
+      <ErrorBox error={q.error ?? upload.error ?? del.error ?? share.error} />
       {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No documents.</Empty> : <div className="table-wrap"><table><thead><tr><th>Employee</th><th>Category</th><th>Title</th><th>Version</th><th>Expires</th><th>Employee can see</th><th /></tr></thead>
-        <tbody>{q.data.map(d => <tr key={d.id}><td>{d.employeeNumber} {d.employee}</td><td>{d.category}</td><td>{d.title}</td><td className="num">v{d.version}</td><td>{d.expiresOn ? (d.expiresOn <= soon ? <Badge status="Warning">{fmt.date(d.expiresOn)}</Badge> : fmt.date(d.expiresOn)) : '—'}</td><td>{d.visibleToEmployee ? 'Yes' : 'No'}</td><td className="actions"><FileLink id={d.storedFileId} /><button className="btn sm danger" onClick={() => del.mutate(d.id)}>Remove</button></td></tr>)}</tbody></table></div>}
-      <p className="small muted">Disciplinary documents are never shown to the employee in self-service. Removed documents are kept for the audit trail.</p>
+        <tbody>{q.data.map(d => <tr key={d.id}><td>{d.employeeNumber} {d.employee}</td><td>{d.category}</td><td>{d.title}</td><td className="num">v{d.version}</td><td>{d.expiresOn ? (d.expiresOn <= soon ? <Badge status="Warning">{fmt.date(d.expiresOn)}</Badge> : fmt.date(d.expiresOn)) : '—'}</td><td>{d.visibleToEmployee ? 'Yes' : 'No'}</td>
+          <td className="actions"><FileLink id={d.storedFileId} /><button className="btn sm" disabled={share.isPending} onClick={() => share.mutate(d)}>{d.visibleToEmployee ? 'Withdraw' : 'Share with employee'}</button><button className="btn sm danger" onClick={() => del.mutate(d.id)}>Remove</button></td></tr>)}</tbody></table></div>}
+      <p className="small muted">Disciplinary documents are confidential: only the employee concerned and HR staff who handle cases can open them, and every opening is logged. Line managers never see them. Removed documents are kept for the audit trail.</p>
     </div>
   )
 }

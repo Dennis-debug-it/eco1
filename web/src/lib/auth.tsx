@@ -36,7 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const adopt = useCallback((token: string, u: Me) => { tokenStore.set(token); setUser(u) }, [])
 
   const logout = useCallback(() => { tokenStore.clear(); setUser(null) }, [])
-  // Operators hold only platform.* permissions; nobody is granted everything by role.
+  // Exactly what the server grants. Operators hold only platform.* permissions; nobody is granted everything by role.
   const can = useCallback((p: string) => !!user && user.permissions.includes(p), [user])
 
   const value = useMemo(() => ({ user, loading, login, adopt, logout, can }), [user, loading, login, adopt, logout, can])
@@ -56,7 +56,7 @@ export const P = {
   ReportsRead: 'reports.read', AuditRead: 'audit.read', LeaveApprove: 'leave.approve', SelfService: 'self.service',
   HrPerformance: 'hr.performance', HrLearning: 'hr.learning', HrRecruitment: 'hr.recruitment', HrCases: 'hr.cases', HrDocuments: 'hr.documents',
   HrAssets: 'hr.assets', HrBenefits: 'hr.benefits', HrSeparations: 'hr.separations', ExpensesFinance: 'expenses.finance', BillingManage: 'billing.manage',
-  IntegrationsManage: 'integrations.manage', SupportApprove: 'support.approve',
+  IntegrationsManage: 'integrations.manage', SupportApprove: 'support.approve', UsersManage: 'users.manage', PayrollPolicyManage: 'payroll.policy',
 } as const
 
 /** Operator roles. They carry only the platform permissions below, never a tenant permission. */

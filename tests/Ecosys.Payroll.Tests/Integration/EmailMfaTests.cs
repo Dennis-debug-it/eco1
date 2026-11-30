@@ -80,7 +80,9 @@ public partial class EmailMfaTests(MfaFixture app) : IClassFixture<MfaFixture>
         // Turning it off needs a fresh code too.
         await AllowResendAsync(Reviewer);
         Assert.True((await reviewer.PostJson($"{B}/auth/mfa/code"))["sent"]!.GetValue<bool>());
-        Assert.Equal(HttpStatusCode.NoContent, (await reviewer.PostAsJsonAsync($"{B}/auth/mfa/disable", new { code = await LatestCodeAsync(Reviewer) })).StatusCode);
+        var fresh = await LatestCodeAsync(Reviewer);
+        Assert.Equal(HttpStatusCode.BadRequest, (await reviewer.PostAsJsonAsync($"{B}/auth/mfa/disable", new { code = fresh, password = "not-my-password" })).StatusCode); // the password too
+        Assert.True((await reviewer.PostAsJsonAsync($"{B}/auth/mfa/disable", new { code = fresh, password = PayrollApiFixture.Password })).IsSuccessStatusCode);
         var after = await app.WithDbAsync(null, db => db.Users.AsNoTracking().FirstAsync(u => u.Email == Reviewer));
         Assert.False(after.MfaEnabled);
     }

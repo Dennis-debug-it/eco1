@@ -87,16 +87,41 @@ public class SecurityTests(PayrollApiFixture app)
         var (_, current) = await SignIn("leaver.user@demo.ecosys", "kestrel over the rift");
         Assert.Equal(HttpStatusCode.OK, (await With(current!).GetAsync($"{B}/reports/audit?format=csv")).StatusCode);
 
-        var reset = await admin.PostJson($"{B}/auth/users/{id}/password", new { newPassword = (string?)null });
-        var temp = reset["temporaryPassword"].Str();
+        // An administrator's reset emails the owner a link; nobody else learns a password, and the old session ends at once.
+        var reset = await admin.PostJson($"{B}/auth/users/{id}/password", new { temporary = false });
+        Assert.Null(reset["temporaryPassword"]);
+        Assert.Equal("leaver.user@demo.ecosys", reset["emailedTo"].Str());
         Assert.Equal(HttpStatusCode.Unauthorized, (await With(current!).GetAsync($"{B}/auth/me")).StatusCode);
-        var (_, afterReset) = await SignIn("leaver.user@demo.ecosys", temp);
-        Assert.Equal(HttpStatusCode.Forbidden, (await With(afterReset!).GetAsync($"{B}/reports/audit?format=csv")).StatusCode);
+        // A one-time password is only for employee-only accounts.
+        Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsJsonAsync($"{B}/auth/users/{id}/password", new { temporary = true })).StatusCode);
+        var (_, again) = await SignIn("leaver.user@demo.ecosys", "kestrel over the rift");
 
         var put = await admin.PutAsJsonAsync($"{B}/auth/users/{id}", new { displayName = "Leaver", roles = new[] { "Auditor" }, employeeId = (Guid?)null, legalEntityIds = Array.Empty<Guid>(), isActive = false });
         Assert.Equal(HttpStatusCode.NoContent, put.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await With(afterReset!).GetAsync($"{B}/auth/me")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn("leaver.user@demo.ecosys", temp)).Res.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await With(again!).GetAsync($"{B}/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SignIn("leaver.user@demo.ecosys", "kestrel over the rift")).Res.StatusCode);
+    }
+
+    [Fact]
+    public async Task One_time_password_for_an_employee_must_be_replaced()
+    {
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        var id = await CreateUser(hr, "factory.hand@demo.ecosys", "sisal-estate-thika-4", "Employee");
+        var temp = (await hr.PostJson($"{B}/auth/users/{id}/password", new { temporary = true }))["temporaryPassword"].Str();
+        var (_, token) = await SignIn("factory.hand@demo.ecosys", temp);
+        Assert.Equal(HttpStatusCode.Forbidden, (await With(token!).GetAsync($"{B}/hr/me")).StatusCode); // PASSWORD_CHANGE_REQUIRED
+    }
+
+    [Fact]
+    public async Task Oversized_uploads_are_refused_before_they_are_read()
+    {
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        var employee = await app.WithDbAsync(null, db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db.Employees.Select(e => e.Id)));
+        var big = new byte[6 * 1024 * 1024]; "%PDF-1.4"u8.CopyTo(big);
+        var form = new MultipartFormDataContent { { new ByteArrayContent(big), "file", "huge.pdf" }, { new StringContent($$"""{"employeeId":"{{employee}}","category":"Other","title":"Huge","visibleToEmployee":false}"""), "meta" } };
+        var res = await hr.PostAsync($"{B}/documents", form);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Contains("larger than 5 MB", await res.Content.ReadAsStringAsync());
     }
 
     [Fact]

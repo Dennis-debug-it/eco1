@@ -3,16 +3,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt, isoDate } from '../lib/api'
 import { P, useAuth } from '../lib/auth'
 import type { ResultLine, StatutoryRule } from '../lib/types'
-import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../components/ui'
+import { Badge, Empty, ErrorBox, Field, FileLink, Loading, Modal, PageHead, ReasonDialog, Tabs } from '../components/ui'
 
 export default function StatutoryPage() {
   const { can } = useAuth()
-  const [tab, setTab] = useState<'rules' | 'simulate'>('rules')
+  const [tab, setTab] = useState<'rules' | 'verification' | 'simulate'>('rules')
   return (
     <>
       <PageHead title="Statutory compliance" sub="Effective-dated, approval-controlled statutory rules for Kenya (KRA PAYE, NSSF, SHIF, Affordable Housing Levy, NITA)" />
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'rules', label: 'Rule versions' }, { id: 'simulate', label: 'Pay simulator' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'rules', label: 'Rule versions' }, { id: 'verification', label: 'Verification of record' }, { id: 'simulate', label: 'Pay simulator' }]} />
       {tab === 'rules' && <Rules canManage={can(P.StatutoryManage)} canApprove={can(P.StatutoryApprove)} />}
+      {tab === 'verification' && <Verifications canVerify={can(P.StatutoryApprove)} />}
       {tab === 'simulate' && <Simulator />}
     </>
   )
@@ -127,5 +128,57 @@ function Simulator() {
           <table><tbody>{d.lines.map((l, i) => <tr key={i}><td style={{ whiteSpace: 'normal' }}><span className="muted small">{l.type}</span> {l.name}{l.working && <div className="muted small">{l.working}</div>}</td><td className="num">{fmt.num(l.amount)}</td></tr>)}</tbody>
             <tfoot><tr><td>Gross</td><td className="num">{fmt.num(d.grossPay)}</td></tr><tr><td>Taxable pay</td><td className="num">{fmt.num(d.taxablePay)}</td></tr><tr><td>PAYE</td><td className="num">{fmt.num(d.paye)}</td></tr><tr><td>Net pay</td><td className="num">{fmt.num(d.netPay)}</td></tr><tr><td>Employer cost</td><td className="num">{fmt.num(d.totalEmployerCost)}</td></tr></tfoot></table></>}</div>
     </div>
+  )
+}
+
+type Verification = { capacity: string; source: string; note?: string; verifiedByName: string; verifiedAt: string; evidenceFileId?: string }
+type RuleStatus = { ruleVersionId: string; ruleCode: string; name: string; version: number; effectiveFrom: string; effectiveTo?: string; platform: boolean; verification?: Verification }
+
+/** Who checked each approved rule version against the law, with evidence. Live runs need it before approval. */
+function Verifications({ canVerify }: { canVerify: boolean }) {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['statutory-verifications'], queryFn: () => api.get<{ enforced: boolean; rules: RuleStatus[] }>('/api/payroll/statutory-rules/verifications') })
+  const [verify, setVerify] = useState<RuleStatus | null>(null)
+  const [withdraw, setWithdraw] = useState<RuleStatus | null>(null)
+  const refresh = () => qc.invalidateQueries({ queryKey: ['statutory-verifications'] })
+  if (q.isLoading) return <Loading />
+  const today = isoDate()
+  const missing = q.data?.rules.filter(r => !r.verification && (!r.effectiveTo || r.effectiveTo >= today)).length ?? 0
+  return (
+    <div className="card">
+      <ErrorBox error={q.error} />
+      <div className={`alert ${missing ? 'warn' : 'ok'}`}>{q.data?.enforced
+        ? missing ? `${missing} current rule version(s) are not verified. Payroll runs that use them can't be approved until a qualified person records the check here.` : 'Every current rule version is verified.'
+        : 'Verification is recorded but not enforced on this server (development or demo). In production, runs on unverified parameters cannot be approved.'}</div>
+      <p className="small muted">A payroll practitioner or accountant checks each version's rates, bands, caps and reliefs against the Act or the authority's notice, then records it with the evidence. The person who approved a version can't also verify it.</p>
+      <div className="table-wrap"><table><thead><tr><th>Rule</th><th>Version</th><th>Effective</th><th>Verified by</th><th>Against</th><th /></tr></thead>
+        <tbody>{q.data?.rules.map(r => <tr key={r.ruleVersionId}>
+          <td>{r.name}<div className="small muted mono">{r.ruleCode}{r.platform ? ' · platform' : ''}</div></td><td className="num">v{r.version}</td>
+          <td className="small">{fmt.date(r.effectiveFrom)} – {r.effectiveTo ? fmt.date(r.effectiveTo) : 'open'}</td>
+          <td>{r.verification ? <>{r.verification.verifiedByName}<div className="small muted">{r.verification.capacity} · {fmt.date(r.verification.verifiedAt)}</div></> : <Badge status="Warning">Not verified</Badge>}</td>
+          <td className="small" style={{ whiteSpace: 'normal', maxWidth: 320 }}>{r.verification?.source}</td>
+          <td className="actions">{r.verification?.evidenceFileId && <FileLink id={r.verification.evidenceFileId} label="Evidence" />}
+            {canVerify && !r.verification && <button className="btn sm primary" onClick={() => setVerify(r)}>Record verification</button>}
+            {canVerify && r.verification && <button className="btn sm" onClick={() => setWithdraw(r)}>Withdraw</button>}</td></tr>)}</tbody></table></div>
+      {verify && <VerifyDialog rule={verify} onClose={() => { setVerify(null); refresh() }} />}
+      {withdraw && <ReasonDialog title={`Withdraw verification — ${withdraw.name} v${withdraw.version}`} label="Reason" required confirmLabel="Withdraw" onClose={() => setWithdraw(null)}
+        onConfirm={t => api.post(`/api/payroll/statutory-rules/${withdraw.ruleVersionId}/verification/withdraw`, { note: t }).then(() => { setWithdraw(null); refresh() })} />}
+    </div>
+  )
+}
+
+function VerifyDialog({ rule, onClose }: { rule: RuleStatus; onClose: () => void }) {
+  const [f, setF] = useState({ capacity: '', source: '', note: '' })
+  const [file, setFile] = useState<File | null>(null)
+  const m = useMutation({ mutationFn: () => { const form = new FormData(); Object.entries(f).forEach(([k, v]) => form.append(k, v)); if (file) form.append('evidence', file); return api.upload(`/api/payroll/statutory-rules/${rule.ruleVersionId}/verify`, form) }, onSuccess: onClose })
+  return (
+    <Modal title={`Verify ${rule.name} v${rule.version}`} onClose={onClose}>
+      <ErrorBox error={m.error} />
+      <Field label="Your professional capacity *"><input value={f.capacity} onChange={e => setF({ ...f, capacity: e.target.value })} placeholder="e.g. Certified Public Accountant, ICPAK member 12345" /></Field>
+      <Field label="Checked against *"><input value={f.source} onChange={e => setF({ ...f, source: e.target.value })} placeholder="e.g. Finance Act 2023 s.24; KRA public notice of 1 July 2023" /></Field>
+      <Field label="Evidence (the notice or Act extract you checked) *"><input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={e => setFile(e.target.files?.[0] ?? null)} /></Field>
+      <Field label="Notes"><textarea rows={3} value={f.note} onChange={e => setF({ ...f, note: e.target.value })} /></Field>
+      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!f.capacity.trim() || !f.source.trim() || !file || m.isPending} onClick={() => m.mutate()}>Record verification</button></div>
+    </Modal>
   )
 }

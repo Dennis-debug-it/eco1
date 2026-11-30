@@ -109,10 +109,8 @@ public static class SupportTicketEndpoints
 
     internal static async Task<string?> OperatorEmailAsync(PayrollDbContext db, Guid operatorId, CancellationToken ct)
     {
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try { return await db.Users.Where(u => u.Id == operatorId && u.IsActive).Select(u => u.Email).FirstOrDefaultAsync(ct); }
-        finally { db.IgnoreTenantFilter = was; }
+        using (db.SuppressTenantIsolation())
+            return await db.Users.Where(u => u.Id == operatorId && u.IsActive).Select(u => u.Email).FirstOrDefaultAsync(ct);
     }
 }
 

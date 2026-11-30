@@ -43,7 +43,7 @@ public static class PasswordResetEndpoints
             var email = (req.Email ?? "").Trim().ToLowerInvariant();
             var slug = (req.Organisation ?? "").Trim().ToLowerInvariant();
             if (!email.Contains('@')) return Results.NoContent();
-            db.IgnoreTenantFilter = true;
+            using var isolationOff = db.SuppressTenantIsolation();
             var now = DateTimeOffset.UtcNow;
             var accounts = await db.Users
                 .Where(u => u.Email == email && u.IsActive && u.PasswordHash != null)
@@ -142,15 +142,21 @@ public static class PasswordResetEndpoints
     private static async Task<(User? User, Tenant? Tenant)> FindAsync(PayrollDbContext db, string? token, DateTimeOffset now, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(token)) return (null, null);
-        db.IgnoreTenantFilter = true;
         var hash = SignupEndpoints.Hash(token);
-        var user = await db.Users.FirstOrDefaultAsync(u => u.PasswordResetTokenHash == hash, ct);
-        var tenant = user is null ? null : await db.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId, ct);
+        User? user; Tenant? tenant;
+        using (db.SuppressTenantIsolation())
+        {
+            user = await db.Users.FirstOrDefaultAsync(u => u.PasswordResetTokenHash == hash, ct);
+            tenant = user is null ? null : await db.Tenants.FirstOrDefaultAsync(t => t.Id == user.TenantId, ct);
+        }
         return user is null || tenant is null || !user.IsActive || !tenant.IsActive || user.PasswordResetExpiresAt is not { } exp || exp < now ? (null, null) : (user, tenant);
     }
 
     private static IResult InvalidLink() =>
         Results.Json(new { title = "Link not valid", status = 400, code = "RESET_LINK_INVALID", detail = "This reset link has expired or was already used. Request a new one from the sign-in page." }, statusCode: 400);
+
+    /// <summary>Starts a reset: stores the hash of a new single-use token on the account and returns the link to email.</summary>
+    public static string IssueLink(User user, IConfiguration config, DateTimeOffset now) => IssueLink(user, config, now, TokenLifetime);
 
     /// <summary>Any other way of setting the password makes an outstanding reset link useless.</summary>
     public static void ClearResetToken(User u) { u.PasswordResetTokenHash = null; u.PasswordResetExpiresAt = null; }

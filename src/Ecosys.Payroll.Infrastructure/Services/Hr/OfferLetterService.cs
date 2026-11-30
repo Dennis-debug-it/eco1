@@ -255,9 +255,9 @@ public sealed partial class OfferLetterService(PayrollDbContext db, TenantContex
     public async Task<(OfferLetter Letter, JobApplication App, string Company)?> FindByTokenAsync(string token, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(token)) return null;
-        db.IgnoreTenantFilter = true;
         var hash = Hash(token);
-        var l = await db.OfferLetters.FirstOrDefaultAsync(x => x.ResponseTokenHash == hash, ct);
+        OfferLetter? l;
+        using (db.SuppressTenantIsolation()) l = await db.OfferLetters.FirstOrDefaultAsync(x => x.ResponseTokenHash == hash, ct);
         if (l is null) return null;
         tenant.TenantId = l.TenantId; tenant.UserName = "candidate";
         if (ExpireIfDue([l])) await db.SaveChangesAsync(ct);

@@ -33,7 +33,8 @@ public static class Roles
     ];
 
     /// <summary>Roles that must use multi-factor authentication.</summary>
-    public static readonly string[] Privileged = [.. Platform, TenantAdministrator, PayrollAdministrator, PayrollApprover, FinanceOfficer];
+    /// <remarks>HR administrators are included: they manage employee records and staff accounts.</remarks>
+    public static readonly string[] Privileged = [.. Platform, TenantAdministrator, HrAdministrator, PayrollAdministrator, PayrollApprover, FinanceOfficer];
 
     public static readonly string[] All = [.. Platform, .. Tenant];
 
@@ -142,6 +143,14 @@ public static class Permissions
     public const string IntegrationsManage = "integrations.manage";
     /// <summary>Approve, refuse and end Ecosys support access to the organisation. Tenant administrators only.</summary>
     public const string SupportApprove = "support.approve";
+    /// <summary>
+    /// Sign-in accounts that carry more than the Employee role: granting roles, resetting their passwords and authenticators.
+    /// Tenant administrators only. Holders of <see cref="OrganisationManage"/> without it (HR administrators) manage
+    /// employee-only accounts, so they can never give themselves or anyone else payroll or administrator access.
+    /// </summary>
+    public const string UsersManage = "users.manage";
+    /// <summary>The payroll approval workflow (who must review and approve a run). Tenant administrators only.</summary>
+    public const string PayrollPolicyManage = "payroll.policy";
 
     public static readonly string[] Hr = [HrPerformance, HrLearning, HrRecruitment, HrCases, HrDocuments, HrAssets, HrBenefits, HrSeparations];
 
@@ -154,10 +163,13 @@ public static class Permissions
         {
             switch (r)
             {
+                // Operator roles hold no tenant permission at all (see PlatformPermissions), and their tokens are refused on
+                // tenant endpoints except their own sign-in settings (see TenantContextMiddleware).
                 case Roles.TenantAdministrator:
                     set.UnionWith([OrganisationManage, EmployeesRead, EmployeesWrite, SalaryRead, SalaryWrite, CompensationManage,
                         StatutoryManage, StatutoryApprove, PayrollPrepare, PayrollReview, PayrollApprove, PayrollFinalise, PayrollReverse,
-                        PaymentsManage, JournalsRead, ReportsRead, AuditRead, LeaveApprove, SelfService, ExpensesFinance, BillingManage, IntegrationsManage, SupportApprove, .. Hr]);
+                        PaymentsManage, JournalsRead, ReportsRead, AuditRead, LeaveApprove, SelfService, ExpensesFinance, BillingManage, IntegrationsManage,
+                        SupportApprove, UsersManage, PayrollPolicyManage, .. Hr]);
                     break;
                 case Roles.HrAdministrator:
                     set.UnionWith([EmployeesRead, EmployeesWrite, OrganisationManage, LeaveApprove, ReportsRead, SelfService, .. Hr]);

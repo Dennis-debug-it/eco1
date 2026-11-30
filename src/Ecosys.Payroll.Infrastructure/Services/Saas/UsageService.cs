@@ -40,7 +40,7 @@ public sealed class UsageService(PayrollDbContext db)
 {
     public async Task<int> SnapshotAsync(DateOnly day, CancellationToken ct = default)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // works across every organisation
         var offset = BusinessClock.Zone.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue));
         var from = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), offset);
         var to = from.AddDays(1);

@@ -1,3 +1,7 @@
+using Ecosys.Payroll.Infrastructure.Security;
+using Ecosys.Payroll.Domain.Common;
+using Ecosys.Payroll.Domain.Identity;
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Compliance;
 using Ecosys.Payroll.Engine;
 using Ecosys.Payroll.Engine.Model;
@@ -28,6 +32,24 @@ public static class StatutoryEndpoints
         {
             var created = await svc.CreateDraftAsync(body, ct);
             return Results.Created($"/api/payroll/statutory-rules/{created.Id}", created);
+        });
+        // Verification of record (PAY-03): who checked a rule version against its source, with the evidence.
+        g.MapGet("/verifications", async (ITenantContext ctx, StatutoryVerificationService svc, CancellationToken ct) =>
+        {
+            if (!ctx.Has(Permissions.StatutoryManage) && !ctx.Has(Permissions.StatutoryApprove) && !ctx.Has(Permissions.AuditRead)) throw new ForbiddenException("Statutory or audit permission required.");
+            return Results.Ok(new { enforced = svc.Enforced, rules = await svc.ListAsync(ct) });
+        });
+        g.MapPost("/{id:guid}/verify", async (Guid id, HttpRequest http, StatutoryVerificationService svc, CancellationToken ct) =>
+        {
+            var form = await http.ReadFormAsync(ct);
+            var file = form.Files.GetFile("evidence");
+            var bytes = file is null ? null : await Uploads.ReadAsync(file, ct);
+            return Results.Ok(await svc.VerifyAsync(id, form["capacity"].ToString(), form["source"].ToString(), form["note"].ToString(), file?.FileName, bytes, ct));
+        }).DisableAntiforgery();
+        g.MapPost("/{id:guid}/verification/withdraw", async (Guid id, RuleDecision d, StatutoryVerificationService svc, CancellationToken ct) =>
+        {
+            await svc.WithdrawAsync(id, d.Note ?? "", ct);
+            return Results.NoContent();
         });
         g.MapPost("/{id:guid}/submit", async (Guid id, StatutoryRuleService svc, CancellationToken ct) => Results.Ok(await svc.SubmitAsync(id, ct)));
         g.MapPost("/{id:guid}/approve", async (Guid id, RuleDecision? d, StatutoryRuleService svc, CancellationToken ct) => Results.Ok(await svc.ApproveAsync(id, d?.Note, ct)));

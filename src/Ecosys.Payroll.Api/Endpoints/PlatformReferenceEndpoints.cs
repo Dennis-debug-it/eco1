@@ -27,11 +27,11 @@ public static partial class PlatformEndpoints
 {
     private static void MapReferenceData(this RouteGroupBuilder g)
     {
-        // The console turns the tenant filter off; the directory service relies on it to keep organisations' own rows out.
+        // The console turns tenant isolation off; these turn it back on, because the services rely on it to keep organisations' own rows out.
         // With it on, the operator (signed in to the platform organisation) sees exactly the shared rows.
         g.MapGet("/banks", async (PayrollDbContext db, BankDirectoryService banks, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             var active = await banks.ListBanksAsync(ct);
             var retired = await db.BankDirectoryBanks.Where(b => b.TenantId == null && !b.IsActive).OrderBy(b => b.Name)
                 .Select(b => new DirectoryBank(b.Code, b.Name, b.SwiftCode, true, 0)).ToListAsync(ct);
@@ -40,27 +40,27 @@ public static partial class PlatformEndpoints
 
         g.MapGet("/banks/{code}/branches", async (string code, PayrollDbContext db, BankDirectoryService banks, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok((await banks.ListBranchesAsync(code, ct)).Where(b => b.IsPlatform));
         }).Need(PlatformPermissions.ConfigManage);
 
         g.MapPost("/banks", async (PlatformBankBody b, PayrollDbContext db, BankDirectoryService banks, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             var row = await banks.UpsertBankAsync(b.Code, b.Name, b.SwiftCode, platform: true, ct);
             return Results.Ok(new { row.Code, row.Name, row.SwiftCode });
         }).Need(PlatformPermissions.ConfigManage);
 
         g.MapPost("/banks/{code}/active", async (string code, BankActiveBody b, PayrollDbContext db, BankDirectoryService banks, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             await banks.SetBankActiveAsync(code, b.Active, platform: true, ct);
             return Results.NoContent();
         }).Need(PlatformPermissions.ConfigManage);
 
         g.MapPost("/banks/import-branches", async (PlatformBranchImportBody b, PayrollDbContext db, BankDirectoryService banks, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok(await banks.ImportBranchesAsync(b.Csv, platform: true, ct));
         }).Need(PlatformPermissions.ConfigManage);
 
@@ -68,7 +68,7 @@ public static partial class PlatformEndpoints
         // A change is a new dated version, drafted by one administrator and approved by another.
         g.MapGet("/statutory-rules", async (string? jurisdiction, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             var rows = (await rules.ListAsync(jurisdiction, null, ct)).Where(r => r.TenantId == null).ToList();
             var people = rows.SelectMany(r => new[] { r.CreatedBy, r.ApprovedBy }).Where(x => x is not null).Distinct().ToList();
             var names = await db.Users.IgnoreQueryFilters().Where(u => people.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
@@ -84,22 +84,22 @@ public static partial class PlatformEndpoints
 
         g.MapPost("/statutory-rules", async (StatutoryRuleVersionRecord body, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok(await rules.CreateDraftAsync(body, ct, platform: true));
         }).Need(PlatformPermissions.StatutoryManage);
         g.MapPost("/statutory-rules/{id:guid}/submit", async (Guid id, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok(await rules.SubmitAsync(id, ct));
         }).Need(PlatformPermissions.StatutoryManage);
         g.MapPost("/statutory-rules/{id:guid}/approve", async (Guid id, RuleDecision? d, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok(await rules.ApproveAsync(id, d?.Note, ct));
         }).Need(PlatformPermissions.StatutoryApprove);
         g.MapPost("/statutory-rules/{id:guid}/reject", async (Guid id, RuleDecision d, PayrollDbContext db, StatutoryRuleService rules, CancellationToken ct) =>
         {
-            db.IgnoreTenantFilter = false;
+            using var isolationOn = db.EnforceTenantIsolation();
             return Results.Ok(await rules.RejectAsync(id, d.Note ?? "Rejected", ct));
         }).Need(PlatformPermissions.StatutoryApprove);
 

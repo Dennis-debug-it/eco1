@@ -218,7 +218,7 @@ public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServ
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var targets = new[] { today.AddDays(30), today.AddDays(7) };
         var messages = new List<NotificationMessage>();
         void Add(Guid tenantId, string? email, string name, string subject, string body, string type, Guid id)
@@ -240,8 +240,15 @@ public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServ
             ToHr(c.x.TenantId, subject, $"{c.x.FirstName} {c.x.LastName}'s {c.Title} certificate expires on {c.x.ExpiresOn:dd MMM yyyy}.", "TrainingEnrolment", c.x.Id);
         }
         var docs = await db.EmployeeDocuments.Where(d => d.ExpiresOn != null && targets.Contains(d.ExpiresOn.Value))
-            .Join(db.Employees, d => d.EmployeeId, e => e.Id, (d, e) => new { d.Id, d.TenantId, d.Title, d.ExpiresOn, e.FirstName, e.LastName }).ToListAsync(ct);
-        foreach (var d in docs) ToHr(d.TenantId, $"Document expiring: {d.Title}", $"{d.FirstName} {d.LastName}: '{d.Title}' expires on {d.ExpiresOn:dd MMM yyyy}.", "EmployeeDocument", d.Id);
+            .Join(db.Employees, d => d.EmployeeId, e => e.Id, (d, e) => new { d.Id, d.TenantId, d.Title, d.Category, d.ExpiresOn, e.FirstName, e.LastName }).ToListAsync(ct);
+        foreach (var d in docs)
+        {
+            // A disciplinary title ("Final warning – absenteeism") is not for an inbox: say only that a confidential record lapses.
+            if (d.Category == DocumentCategory.Disciplinary)
+                ToHr(d.TenantId, "Confidential record reaching its end date", $"A confidential record on {d.FirstName} {d.LastName}'s file reaches its end date on {d.ExpiresOn:dd MMM yyyy}. Review it in People records.", "EmployeeDocument", d.Id);
+            else
+                ToHr(d.TenantId, $"Document expiring: {d.Title}", $"{d.FirstName} {d.LastName}: '{d.Title}' expires on {d.ExpiresOn:dd MMM yyyy}.", "EmployeeDocument", d.Id);
+        }
         var contracts = await db.Employees.Where(e => e.TerminationDate == null && e.ContractEndDate != null && targets.Contains(e.ContractEndDate.Value)).ToListAsync(ct);
         foreach (var e in contracts) ToHr(e.TenantId, $"Contract ending: {e.FirstName} {e.LastName}", $"{e.FirstName} {e.LastName}'s contract ends on {e.ContractEndDate:dd MMM yyyy}. Renew, convert or start the exit process.", "Employee", e.Id);
         var probation = await db.Employees.Where(e => e.TerminationDate == null && e.ProbationEndDate != null && targets.Contains(e.ProbationEndDate.Value)).ToListAsync(ct);

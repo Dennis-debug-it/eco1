@@ -50,7 +50,7 @@ function Invoices() {
           <td style={{ whiteSpace: 'nowrap' }}>
             {manage && i.status === 'Open' && <button className="btn sm primary" onClick={() => setPay(i)}>Record payment</button>}{' '}
             {manage && i.status === 'Open' && i.amountPaid === 0 && <button className="btn sm" onClick={() => setVoiding(i)}>Void</button>}{' '}
-            <button className="btn sm" onClick={() => api.download(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button>
+            <button className="btn sm" onClick={() => api.preview(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button>
           </td>
         </tr>)}</tbody>
       </table></div>}

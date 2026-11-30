@@ -105,7 +105,7 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<IWebhookSender>();
-        db.IgnoreTenantFilter = true; // a system worker serving every organisation
+        using var isolationOff = db.SuppressTenantIsolation(); // a system worker serving every organisation
         await FanOutAsync(db, ct);
         var sent = await SendDueAsync(db, sender, ct);
         await db.IdempotencyRecords.IgnoreQueryFilters().Where(r => r.ExpiresAt < DateTimeOffset.UtcNow).ExecuteDeleteAsync(ct);
@@ -114,7 +114,15 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
 
     private async Task FanOutAsync(PayrollDbContext db, CancellationToken ct)
     {
-        var events = await db.IntegrationEvents.Where(e => !e.FannedOut).OrderBy(e => e.Sequence).Take(200).ToListAsync(ct);
+        var pending = await db.IntegrationEvents.Where(e => !e.FannedOut).OrderBy(e => e.Sequence).Take(200).ToListAsync(ct);
+        if (pending.Count == 0) return;
+        // Claim the events and add their deliveries in one transaction: another replica's claim waits on the row locks and
+        // then finds the events already fanned out, so each event becomes one set of deliveries.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var events = new List<IntegrationEvent>();
+        foreach (var e in pending)
+            if (await db.IntegrationEvents.Where(x => x.Id == e.Id && !x.FannedOut).ExecuteUpdateAsync(u => u.SetProperty(x => x.FannedOut, true), ct) == 1)
+                events.Add(e);
         if (events.Count == 0) return;
         var tenants = events.Select(e => e.TenantId).Distinct().ToList();
         var endpoints = (await db.WebhookEndpoints.Where(w => w.IsActive && tenants.Contains(w.TenantId)).ToListAsync(ct)).ToLookup(w => w.TenantId);
@@ -130,15 +138,24 @@ public sealed class WebhookDispatcher(IServiceScopeFactory scopes, ILogger<Webho
             e.FannedOut = true;
         }
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     private async Task<int> SendDueAsync(PayrollDbContext db, IWebhookSender sender, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var due = await db.WebhookDeliveries
+        var candidates = await db.WebhookDeliveries
             .Where(d => d.Status == WebhookDeliveryStatus.Pending && (d.NextAttemptAt == null || d.NextAttemptAt <= now)
                         && db.WebhookEndpoints.Any(w => w.Id == d.WebhookEndpointId && w.IsActive))
             .OrderBy(d => d.CreatedAt).Take(50).ToListAsync(ct);
+        // Claim before sending (see NotificationDispatcher): one replica per delivery; a dead replica's lease runs out and the
+        // delivery is retried. Receivers deduplicate on the Ecosys-Delivery header.
+        var due = new List<WebhookDelivery>();
+        var lease = now.Add(NotificationDispatcher.ClaimLease);
+        foreach (var d in candidates)
+            if (await db.WebhookDeliveries.Where(x => x.Id == d.Id && x.Status == WebhookDeliveryStatus.Pending && (x.NextAttemptAt == null || x.NextAttemptAt <= now))
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.NextAttemptAt, lease), ct) == 1)
+                due.Add(d);
         if (due.Count == 0) return 0;
         var ids = due.Select(d => d.WebhookEndpointId).Distinct().ToList();
         var endpoints = await db.WebhookEndpoints.Where(w => ids.Contains(w.Id)).ToDictionaryAsync(w => w.Id, ct);

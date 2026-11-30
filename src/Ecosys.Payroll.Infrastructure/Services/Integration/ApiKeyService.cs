@@ -106,9 +106,7 @@ public sealed class ApiKeyService(PayrollDbContext db, ITenantContext ctx, Audit
     public static async Task<ApiKeyIdentity?> FindAsync(PayrollDbContext db, string key, CancellationToken ct)
     {
         var hash = Hash(key);
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        using (db.SuppressTenantIsolation())
         {
             var now = DateTimeOffset.UtcNow;
             var c = await db.ApiClients.AsNoTracking().FirstOrDefaultAsync(x => x.KeyHash == hash, ct);
@@ -116,7 +114,6 @@ public sealed class ApiKeyService(PayrollDbContext db, ITenantContext ctx, Audit
             if (!await db.Tenants.AnyAsync(t => t.Id == c.TenantId, ct)) return null;
             return new ApiKeyIdentity(c.Id, c.TenantId, c.Name, c.Permissions, c.LegalEntityIds, c.RequestsPerMinute);
         }
-        finally { db.IgnoreTenantFilter = was; }
     }
 
     /// <summary>Records when and from where a key was last used, at most once a minute per key.</summary>

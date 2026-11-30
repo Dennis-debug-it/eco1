@@ -39,10 +39,8 @@ public sealed class SessionValidator(IMemoryCache cache)
         if (!Guid.TryParse(stamp, out var claimed)) return false;
         if (!cache.TryGetValue(Key(userId), out Guid? current))
         {
-            var was = db.IgnoreTenantFilter;
-            db.IgnoreTenantFilter = true;
-            try { current = await db.Users.Where(u => u.Id == userId && u.IsActive).Select(u => (Guid?)u.SecurityStamp).FirstOrDefaultAsync(ct); }
-            finally { db.IgnoreTenantFilter = was; }
+            using (db.SuppressTenantIsolation())
+                current = await db.Users.Where(u => u.Id == userId && u.IsActive).Select(u => (Guid?)u.SecurityStamp).FirstOrDefaultAsync(ct);
             cache.Set(Key(userId), current, Ttl);
         }
         return current == claimed;
@@ -54,6 +52,9 @@ public sealed class SessionValidator(IMemoryCache cache)
 /// <summary>Builds the per-request <see cref="TenantContext"/> from the validated principal.</summary>
 public sealed class TenantContextMiddleware(RequestDelegate next, IConfiguration config)
 {
+    /// <summary>The tenant-API paths an operator token may use.</summary>
+    private static readonly string[] OperatorPaths = ["/api/payroll/auth", "/api/payroll/hr/me", "/api/payroll/billing/status", "/api/payroll/organisation/banks"];
+
     public async Task InvokeAsync(HttpContext http, TenantContext ctx, SessionValidator sessions, PayrollDbContext db)
     {
         var user = http.User;
@@ -86,6 +87,18 @@ public sealed class TenantContextMiddleware(RequestDelegate next, IConfiguration
             http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await http.Response.WriteAsJsonAsync(new { title = "Session ended", status = 401, code = "SESSION_REVOKED",
                 detail = "Your session has ended because your password or access changed, or you signed out everywhere. Sign in again." });
+            return;
+        }
+
+        // Operators are not payroll users (AUTHZ-04): their tokens reach the operator console, their own sign-in settings and
+        // the app shell's status calls, never a customer's tenant data, whatever organisation the token names. The one way in
+        // is a support session approved by the organisation: its token carries the grant and no roles (SupportSessionMiddleware).
+        if (user.Identity?.IsAuthenticated == true && ctx.IsOperator() && http.Request.Path.StartsWithSegments("/api/payroll")
+            && !OperatorPaths.Any(p => http.Request.Path.StartsWithSegments(p)))
+        {
+            http.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await http.Response.WriteAsJsonAsync(new { title = "Operator account", status = 403, code = "OPERATOR_CONSOLE_ONLY",
+                detail = "Operator accounts work in the operator console and never open customer payroll or HR records." });
             return;
         }
 
@@ -181,11 +194,9 @@ public sealed class SupportSessionMiddleware(RequestDelegate next, IServiceScope
         if (claim is null) { await next(http); return; }
         if (!Guid.TryParse(claim, out var grantId) || ctx.TenantId is not { } tenantId || ctx.UserId is not { } operatorId) { await Refuse(http, 401, "SUPPORT_ACCESS_ENDED", "This support session isn't valid."); return; }
 
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
         Domain.Identity.SupportAccessGrant? grant;
-        try { grant = await db.SupportAccessGrants.AsNoTracking().FirstOrDefaultAsync(g => g.Id == grantId && g.TenantId == tenantId && g.OperatorUserId == operatorId, http.RequestAborted); }
-        finally { db.IgnoreTenantFilter = was; }
+        using (db.SuppressTenantIsolation())
+            grant = await db.SupportAccessGrants.AsNoTracking().FirstOrDefaultAsync(g => g.Id == grantId && g.TenantId == tenantId && g.OperatorUserId == operatorId, http.RequestAborted);
         if (grant is null || !grant.IsLive(DateTimeOffset.UtcNow))
         {
             await Refuse(http, 401, "SUPPORT_ACCESS_ENDED", "This support session has ended: the organisation ended it, it expired, or it was never approved.");
@@ -228,7 +239,7 @@ public sealed class SupportSessionMiddleware(RequestDelegate next, IServiceScope
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // its own scope has no tenant context; the row names the customer
         db.PayrollAuditLogs.Add(new Domain.Payroll.PayrollAuditLog
         {
             TenantId = grant.TenantId, ActorId = grant.OperatorUserId, ActorName = $"Ecosys support ({grant.OperatorName})", Action = "support.request",
@@ -259,16 +270,50 @@ public sealed class DomainExceptionHandler(ILogger<DomainExceptionHandler> log, 
             DomainException d => (StatusCodes.Status400BadRequest, "Validation failed", d.Code),
             Ecosys.Payroll.Engine.Rules.StatutoryConfigurationException => (StatusCodes.Status422UnprocessableEntity, "Statutory configuration error", "STATUTORY_CONFIG"),
             BadHttpRequestException => (StatusCodes.Status400BadRequest, "Bad request", "BAD_REQUEST"),
+            Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException => (StatusCodes.Status409Conflict, "Changed by someone else", "CONCURRENT_UPDATE"),
             _ => (0, "", ""),
         };
         if (status == 0) { log.LogError(ex, "Unhandled exception"); metrics.RecordError(http.Request.Method, http.Request.Path, ex); return false; }
+        // Nothing was saved; the database message would only confuse.
+        var detail = ex is Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException
+            ? "Someone else changed this record while you were working on it, so nothing was saved. Reload and try again."
+            : ex.Message;
         http.Response.StatusCode = status;
-        await http.Response.WriteAsJsonAsync(new { type = $"https://ecosys.example/problems/{code.ToLowerInvariant()}", title, status, detail = ex.Message, code }, ct);
+        await http.Response.WriteAsJsonAsync(new { type = $"https://ecosys.example/problems/{code.ToLowerInvariant()}", title, status, detail, code }, ct);
         return true;
     }
 }
 
 public sealed record Page<T>(IReadOnlyList<T> Items, int Total, int Offset, int Limit);
+
+/// <summary>
+/// Reading uploads. Every file is size-checked before it is copied into memory (FileStore would refuse it later anyway),
+/// and a request carries at most <see cref="MaxFiles"/> files; Program caps the whole request body at <see cref="MaxRequestBytes"/>.
+/// </summary>
+public static class Uploads
+{
+    public const int MaxFiles = 10;
+    public const long MaxRequestBytes = 12 * 1024 * 1024;
+
+    public static void EnsureSize(IFormFile f)
+    {
+        if (f.Length > Ecosys.Payroll.Infrastructure.Services.Hr.FileStore.MaxBytes)
+            throw new DomainException($"'{f.FileName}' is larger than {Ecosys.Payroll.Infrastructure.Services.Hr.FileStore.MaxBytes / 1024 / 1024} MB.", "VALIDATION");
+    }
+
+    public static async Task<byte[]> ReadAsync(IFormFile f, CancellationToken ct)
+    {
+        EnsureSize(f);
+        using var ms = new MemoryStream((int)f.Length);
+        await f.CopyToAsync(ms, ct);
+        return ms.ToArray();
+    }
+
+    public static void EnsureCount(IFormFileCollection files)
+    {
+        if (files.Count > MaxFiles) throw new DomainException($"Attach at most {MaxFiles} files at a time.", "VALIDATION");
+    }
+}
 
 public static class Paging
 {

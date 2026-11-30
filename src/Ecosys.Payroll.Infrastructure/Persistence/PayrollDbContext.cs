@@ -52,6 +52,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
     public DbSet<StaffLoan> StaffLoans => Set<StaffLoan>();
 
     public DbSet<StatutoryRuleVersionRecord> StatutoryRuleVersions => Set<StatutoryRuleVersionRecord>();
+    public DbSet<StatutoryRuleVerification> StatutoryRuleVerifications => Set<StatutoryRuleVerification>();
 
     public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
     public DbSet<PayrollRunEmployee> PayrollRunEmployees => Set<PayrollRunEmployee>();
@@ -62,6 +63,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
     public DbSet<Payslip> Payslips => Set<Payslip>();
     public DbSet<PayrollAdjustment> PayrollAdjustments => Set<PayrollAdjustment>();
     public DbSet<PayrollAuditLog> PayrollAuditLogs => Set<PayrollAuditLog>();
+    public DbSet<AuditCheckpoint> AuditCheckpoints => Set<AuditCheckpoint>();
     public DbSet<AttendanceRecord> AttendanceRecords => Set<AttendanceRecord>();
     public DbSet<NotificationMessage> NotificationMessages => Set<NotificationMessage>();
 
@@ -75,8 +77,32 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
 
     public DbSet<User> Users => Set<User>();
 
-    /// <summary>Tenant filter is bypassed only for platform administration (never for payroll data access).</summary>
-    public bool IgnoreTenantFilter { get; set; }
+    /// <summary>The keyring this context's model encrypts with (part of the model cache key).</summary>
+    public FieldEncryptor Encryptor => encryptor;
+
+    private int _isolationSuppressed;
+
+    /// <summary>
+    /// True inside <see cref="SuppressTenantIsolation"/>: queries see every organisation, and SaveChanges neither stamps nor
+    /// checks tenant ids. Read-only, so isolation can only be turned off for a scope that ends.
+    /// </summary>
+    public bool IgnoreTenantFilter => _isolationSuppressed > 0;
+
+    /// <summary>
+    /// Turns tenant isolation off until the returned scope is disposed: <c>using var _ = db.SuppressTenantIsolation();</c>.
+    /// Only for system work that spans organisations (sign-in lookups, billing, background dispatch, platform administration),
+    /// never for payroll data access. Scopes nest.
+    /// </summary>
+    public IDisposable SuppressTenantIsolation() { var was = _isolationSuppressed++; return new IsolationScope(this, was); }
+
+    /// <summary>Turns isolation back on inside a suppressed scope (provisioning a tenant from the operator console) until disposed.</summary>
+    public IDisposable EnforceTenantIsolation() { var was = _isolationSuppressed; _isolationSuppressed = 0; return new IsolationScope(this, was); }
+
+    private sealed class IsolationScope(PayrollDbContext db, int restoreTo) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose() { if (_disposed) return; _disposed = true; db._isolationSuppressed = restoreTo; }
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -285,7 +311,26 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
             e.HasIndex(x => x.EmailVerificationTokenHash);
             e.HasIndex(x => x.PasswordResetTokenHash);
         });
+
+        TenantEntity<AuditCheckpoint>(b, e => e.HasIndex(x => new { x.TenantId, x.Day }).IsUnique());
+        TenantEntity<StatutoryRuleVerification>(b, e => e.HasIndex(x => new { x.TenantId, x.StatutoryRuleVersionId }).IsUnique().HasFilter("is_deleted = false"));
+
+        // ---- Optimistic concurrency ------------------------------------------------------
+        // PostgreSQL's xmin changes on every update, so an UPDATE carrying a stale value matches no row and SaveChanges throws
+        // DbUpdateConcurrencyException (409 to the client). Two people approving, paying or finalising the same run at once,
+        // or two sign-ins racing on the same authenticator code, can't both succeed. No column is added: xmin is a system column.
+        foreach (var type in new[] { typeof(PayrollRun), typeof(PaymentBatch), typeof(PayrollPayment), typeof(User) })
+            b.Entity(type).Property<uint>(RowVersion).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
     }
+
+    /// <summary>Shadow property mapped to PostgreSQL's xmin on rows guarded against lost updates.</summary>
+    public const string RowVersion = "RowVersion";
+
+    /// <summary>
+    /// Makes SaveChanges update the run's row even if no column changed, so the xmin check runs: a decision about a run fails
+    /// if anyone else changed the run since it was loaded.
+    /// </summary>
+    public void Claim(PayrollRun run) => Entry(run).Property(x => x.UpdatedAt).IsModified = true;
 
     private void TenantEntity<T>(ModelBuilder b, Action<EntityTypeBuilder<T>> configure) where T : TenantEntity
     {

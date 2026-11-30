@@ -1,3 +1,4 @@
+using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Hr;
 using Ecosys.Payroll.Domain.Identity;
@@ -125,6 +126,7 @@ public static class LearningEndpoints
         {
             ctx.Require(Permissions.HrLearning);
             var e = await db.TrainingEnrolments.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(TrainingEnrolment), id);
+            Uploads.EnsureSize(file);
             using var ms = new MemoryStream();
             await file.CopyToAsync(ms, ct);
             var f = await files.SaveAsync(file.FileName, ms.ToArray(), nameof(TrainingEnrolment), e.Id, e.EmployeeId, ct);

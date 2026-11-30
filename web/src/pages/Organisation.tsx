@@ -34,7 +34,7 @@ export default function OrganisationPage() {
 }
 
 function LegalEntities({ canEdit }: { canEdit: boolean }) {
-  const q = useLegalEntities(); const qc = useQueryClient()
+  const q = useLegalEntities(); const qc = useQueryClient(); const { can } = useAuth()
   const [edit, setEdit] = useState<Partial<LegalEntity> | null>(null)
   const [letterhead, setLetterhead] = useState<LegalEntity | null>(null)
   const m = useMutation({
@@ -53,7 +53,7 @@ function LegalEntities({ canEdit }: { canEdit: boolean }) {
         <div className="form-grid">
           {([['name', 'Name *'], ['registrationNumber', 'Registration number *'], ['taxPin', 'KRA PIN *'], ['nssfEmployerNumber', 'NSSF employer number'], ['shifEmployerNumber', 'SHIF employer number'], ['nitaRegistrationNumber', 'NITA registration'], ['address', 'Address'], ['email', 'Email'], ['phone', 'Phone'], ['currencyCode', 'Currency']] as [keyof LegalEntity, string][]).map(([k, l]) => <Field key={k} label={l}><input value={(edit[k] as string) ?? ''} onChange={ev => setEdit({ ...edit, [k]: ev.target.value })} /></Field>)}
         </div>
-        {edit.settings && <ApprovalWorkflow settings={edit.settings} onChange={settings => setEdit({ ...edit, settings })} />}
+        {edit.settings && <ApprovalWorkflow settings={edit.settings} readOnly={!can(P.PayrollPolicyManage)} onChange={settings => setEdit({ ...edit, settings })} />}
         <h3>Payroll controls</h3>
         <div className="form-grid">
           <Field label="Net pay variance warning (%)"><input type="number" value={edit.settings?.salaryVarianceWarningPercent ?? 20} onChange={ev => setEdit({ ...edit, settings: { ...edit.settings!, salaryVarianceWarningPercent: Number(ev.target.value) } })} /></Field>

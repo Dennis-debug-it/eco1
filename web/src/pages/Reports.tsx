@@ -6,6 +6,7 @@ import { useLegalEntities } from '../lib/lookups'
 import type { AuditLog, Page, RunListItem } from '../lib/types'
 import { Badge, Empty, ErrorBox, Loading, PageHead, Tabs } from '../components/ui'
 import JournalExport from '../components/JournalExport'
+import { SegregationReport } from '../components/SegregationReport'
 
 type Tab = 'statutory' | 'register' | 'variance' | 'annual' | 'journals' | 'audit'
 const statutoryCodes = [['KE.PAYE', 'PAYE (P10)'], ['KE.NSSF', 'NSSF'], ['KE.SHIF', 'SHIF'], ['KE.AHL', 'Housing Levy'], ['KE.NITA', 'NITA']]
@@ -83,6 +84,9 @@ function Audit() {
   const [offset, setOffset] = useState(0)
   const q = useQuery({ queryKey: ['audit', action, offset], queryFn: () => api.get<Page<AuditLog>>(`/api/payroll/reports/audit?limit=100&offset=${offset}${action ? `&action=${action}` : ''}`) })
   return (
+    <>
+    <AuditIntegrityCard />
+    <SegregationReport />
     <div className="card">
       <div className="toolbar"><input placeholder="Filter by action prefix, e.g. payroll.run" value={action} onChange={e => { setAction(e.target.value); setOffset(0) }} aria-label="Action filter" /><span style={{ flex: 1 }} /><Exports url={`/api/payroll/reports/audit?${action ? `action=${encodeURIComponent(action)}` : ''}`} /></div>
       <ErrorBox error={q.error} />
@@ -90,6 +94,29 @@ function Audit() {
         <div className="table-wrap"><table><thead><tr><th>When</th><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th><th>IP</th></tr></thead>
           <tbody>{q.data.items.map(a => <tr key={a.id}><td>{fmt.dateTime(a.occurredAt)}</td><td>{a.actorName}</td><td className="mono">{a.action}</td><td>{a.entityType} <span className="muted mono small">{a.entityId?.slice(0, 8)}</span></td><td className="mono small" style={{ whiteSpace: 'normal', maxWidth: 480 }}>{a.details}</td><td className="muted small">{a.ipAddress}</td></tr>)}</tbody></table></div>
         <div className="actions" style={{ marginTop: 12, justifyContent: 'flex-end' }}><span className="muted small">{offset + 1}–{Math.min(offset + 100, q.data.total)} of {q.data.total}</span><button className="btn sm" disabled={offset === 0} onClick={() => setOffset(offset - 100)}>Previous</button><button className="btn sm" disabled={offset + 100 >= q.data.total} onClick={() => setOffset(offset + 100)}>Next</button></div></>}
+    </div>
+    </>
+  )
+}
+
+type Integrity = { intact: boolean; sealedThrough?: string; daysSealed: number; problems: { day: string; sealedRows: number; rowsNow: number; problem: string }[]; checkpoints: { day: string; rowCount: number; hash: string }[] }
+
+/** Whether the sealed days of the audit trail still match their checkpoints; the checkpoint list is for keeping off-site. */
+function AuditIntegrityCard() {
+  const q = useQuery({ queryKey: ['audit-integrity'], queryFn: () => api.get<Integrity>('/api/payroll/reports/audit/integrity') })
+  const download = () => {
+    const csv = ['day,rows,sha256', ...(q.data?.checkpoints ?? []).map(c => `${c.day},${c.rowCount},${c.hash}`)].join('\n')
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'audit-checkpoints.csv'; a.click()
+  }
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <ErrorBox error={q.error} />
+      {q.isLoading ? <Loading /> : q.data && <div className="toolbar">
+        {q.data.intact ? <Badge status="Active">Audit trail intact</Badge> : <Badge status="Error">Audit trail altered</Badge>}
+        <span className="small muted">{q.data.daysSealed ? `${q.data.daysSealed} day(s) sealed, through ${fmt.date(q.data.sealedThrough)}. Rows can only be added; each finished day is sealed with a hash chained to the day before.` : 'No days sealed yet: each day is sealed the morning after.'}</span>
+        <span style={{ flex: 1 }} />{q.data.daysSealed > 0 && <button className="btn sm" onClick={download}>Download checkpoints</button>}
+      </div>}
+      {q.data && !q.data.intact && <ul className="issue-list">{q.data.problems.map(p => <li key={p.day + p.problem}><b>{fmt.date(p.day)}</b>: {p.problem} (sealed {p.sealedRows} rows, now {p.rowsNow})</li>)}</ul>}
     </div>
   )
 }

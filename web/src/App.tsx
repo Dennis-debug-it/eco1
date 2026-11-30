@@ -2,7 +2,7 @@ import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from './lib/api'
 import { OperatorRoles, P, PP, useAuth } from './lib/auth'
-import { Loading } from './components/ui'
+import { FilePreviewHost, Loading } from './components/ui'
 import LoginPage from './pages/Login'
 import MfaEnrol from './components/MfaEnrol'
 import ChangePassword from './components/ChangePassword'
@@ -124,7 +124,8 @@ export default function App() {
     { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
     { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
     { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
-    { to: '/recruitment', label: 'Recruitment', show: can(P.HrRecruitment) && inPlan(Feature.Recruitment) },
+    // Hiring managers see their own vacancies and interviews to score, without the recruitment permission.
+    { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: inPlan(Feature.Recruitment) && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
     { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
     { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff, section: 'HR' },
     { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
@@ -227,6 +228,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      <FilePreviewHost />
     </div>
   )
 }

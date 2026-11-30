@@ -14,6 +14,15 @@ Update it whenever a rule version is added.
 | Affordable Housing Levy | v2, from 2024-12-27 | 1.5% + 1.5% of gross, deductible | 2026-11 | Secondary | **Outstanding** |
 | NITA | v1, from 2023-01-01 | KES 50 / employee / month, employer | Not re-checked | Training Levy Order | **Outstanding** |
 
+## Verification of record in the product
+
+Sign-off is enforced, not only recorded here. Under **Statutory compliance → Verification of record**, a qualified person
+(not the one who approved the rule version) records, per approved rule version, their professional capacity, what they
+checked it against, and the evidence (the gazette notice, Act extract or circular). In production, approving a payroll run
+that used any unverified version is refused. Development and demo servers record verifications without enforcing them;
+`Payroll:RequireStatutoryVerification` overrides either way. Each organisation verifies for itself, including the shared
+platform versions, and every verification and withdrawal is in the audit trail.
+
 ## Sign-off procedure
 
 1. Confirm each parameter against the authority's primary publication. That means the gazette notice, the Act or the official circular, not blogs. Record the reference in the rule version's `LegalReference`.

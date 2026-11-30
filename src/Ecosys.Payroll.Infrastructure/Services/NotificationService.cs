@@ -19,14 +19,17 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
 {
     private string PortalUrl => config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example";
 
-    public void Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null)
+    /// <summary>Queues a message and returns it (null when there is no recipient), so a caller can add an attachment.</summary>
+    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null)
     {
-        if (string.IsNullOrWhiteSpace(recipient)) return;
-        db.NotificationMessages.Add(new NotificationMessage
+        if (string.IsNullOrWhiteSpace(recipient)) return null;
+        var m = new NotificationMessage
         {
             TenantId = tenantId ?? tenant.RequireTenant(), Channel = channel, Recipient = recipient.Trim(), RecipientName = name, Template = template,
             Subject = subject, Body = body, EntityType = entityType, EntityId = entityId, NextAttemptAt = DateTimeOffset.UtcNow,
-        });
+        };
+        db.NotificationMessages.Add(m);
+        return m;
     }
 
     private void ToUser(User u, string template, string subject, string body, string entityType, Guid entityId)
@@ -113,7 +116,7 @@ public sealed class LogNotificationSender(ILogger<LogNotificationSender> log) : 
 {
     public Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
     {
-        log.LogInformation("Notification [{Channel}] to {Recipient}: {Subject}", m.Channel, FieldEncryptor.Mask(m.Recipient), m.Subject);
+        log.LogInformation("Notification [{Channel}] to {Recipient}: {Subject}{Attachment}", m.Channel, FieldEncryptor.Mask(m.Recipient), m.Subject, m.AttachmentName is null ? "" : $" (+ {m.AttachmentName})");
         return Task.FromResult<string?>("log");
     }
 }
@@ -132,6 +135,10 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
             {
                 channel = m.Channel.ToString().ToLowerInvariant(), to = m.Recipient, toName = m.RecipientName, template = m.Template,
                 subject = m.Subject, body = m.Body, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
+                attachments = m.AttachmentContent is null ? null : new[]
+                {
+                    new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },
+                },
             }),
         };
         if (config["Notifications:Ecosys:ApiKey"] is { Length: > 0 } key) req.Headers.Authorization = new("Bearer", key);
@@ -145,6 +152,9 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
 /// <summary>Background dispatcher for the notification outbox with exponential back-off (max 6 attempts).</summary>
 public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<NotificationDispatcher> log, IConfiguration config, JobMonitor monitor) : BackgroundService
 {
+    /// <summary>How long a claimed message is reserved for the replica sending it.</summary>
+    public static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(5);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var interval = TimeSpan.FromSeconds(config.GetValue("Notifications:PollSeconds", 10));
@@ -161,10 +171,19 @@ public sealed class NotificationDispatcher(IServiceScopeFactory scopes, ILogger<
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
         var sender = scope.ServiceProvider.GetRequiredService<INotificationSender>();
-        db.IgnoreTenantFilter = true; // system worker processes all tenants' outboxes
+        using var isolationOff = db.SuppressTenantIsolation(); // system worker processes all tenants' outboxes
         var now = DateTimeOffset.UtcNow;
-        var due = await db.NotificationMessages.Where(m => m.Status == NotificationStatus.Pending && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
+        var candidates = await db.NotificationMessages.Where(m => m.Status == NotificationStatus.Pending && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
             .OrderBy(m => m.CreatedAt).Take(50).ToListAsync(ct);
+        // Claim each message before sending it: an UPDATE that only matches while the message is still due, moving its next
+        // attempt out by a lease. With several API replicas, only one claims a given message; if that replica dies mid-send,
+        // the lease runs out and another sends it (the provider deduplicates on the message id).
+        var due = new List<NotificationMessage>();
+        var lease = now.Add(ClaimLease);
+        foreach (var m in candidates)
+            if (await db.NotificationMessages.Where(x => x.Id == m.Id && x.Status == NotificationStatus.Pending && (x.NextAttemptAt == null || x.NextAttemptAt <= now))
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.NextAttemptAt, lease), ct) == 1)
+                due.Add(m);
         foreach (var m in due)
         {
             m.Attempts++;

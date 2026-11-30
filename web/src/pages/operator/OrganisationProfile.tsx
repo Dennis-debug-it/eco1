@@ -112,7 +112,7 @@ export default function OrganisationProfilePage() {
         <h3>Invoices</h3>
         {d.invoices.length === 0 ? <Empty>No invoices.</Empty> : <div className="table-wrap"><table><thead><tr><th>Number</th><th>Period</th><th>Due</th><th className="num">Total</th><th className="num">Paid</th><th>Status</th><th /></tr></thead>
           <tbody>{d.invoices.map(i => <tr key={i.id}><td className="mono">{i.number}</td><td>{fmt.date(i.periodStart)} – {fmt.date(i.periodEnd)}</td><td>{fmt.date(i.dueOn)}</td><td className="num">{fmt.money(i.total, i.currency)}</td><td className="num">{fmt.money(i.amountPaid, i.currency)}</td><td><Badge status={i.status} /></td>
-            <td><button className="btn sm" onClick={() => api.download(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button></td></tr>)}</tbody></table></div>}
+            <td><button className="btn sm" onClick={() => api.preview(`/api/platform/invoices/${i.id}/pdf`)}>PDF</button></td></tr>)}</tbody></table></div>}
         {d.payments.length > 0 && <>
           <h3>Payments</h3>
           <div className="table-wrap"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th /></tr></thead>

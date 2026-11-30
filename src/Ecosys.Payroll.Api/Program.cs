@@ -67,9 +67,21 @@ if (builder.Configuration.GetValue("Payroll:BehindProxy", false))
     builder.Services.Configure<ForwardedHeadersOptions>(o =>
     {
         o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-        o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); // the proxy is the only route in (container network)
+        // X-Forwarded-* is believed only from the proxy. Name it with Payroll:KnownProxies (addresses) or
+        // Payroll:KnownNetworks (CIDR); by default only private and loopback peers count, which covers a proxy on the same
+        // container network but never someone on the internet who reaches the API port directly with a forged header.
+        o.KnownIPNetworks.Clear(); o.KnownProxies.Clear();
+        foreach (var ip in builder.Configuration.GetValue("Payroll:KnownProxies", "")!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            o.KnownProxies.Add(System.Net.IPAddress.Parse(ip));
+        var networks = builder.Configuration.GetValue("Payroll:KnownNetworks", "")!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (networks.Length == 0 && o.KnownProxies.Count == 0)
+            networks = ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7"];
+        foreach (var n in networks) o.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(n));
         o.ForwardLimit = 1;
     });
+// Request size: uploads are at most 5 MB a file, so no request needs more than this (the 30 MB server default is too generous).
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = Uploads.MaxRequestBytes);
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(o => o.MultipartBodyLengthLimit = Uploads.MaxRequestBytes);
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
     .WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:5173"])
     .AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition")));
@@ -105,6 +117,17 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
+// Every request must end with tenant isolation back on. SuppressTenantIsolation scopes make that structural; this catches a
+// scope that was never disposed. Outside production the request fails so a test finds it; in production it is logged.
+app.Use(async (http, next) =>
+{
+    await next(http);
+    if (http.RequestServices.GetService<PayrollDbContext>() is { IgnoreTenantFilter: true })
+    {
+        app.Logger.LogCritical("Tenant isolation was still suppressed at the end of {Method} {Path}.", http.Request.Method, http.Request.Path);
+        if (!app.Environment.IsProduction()) throw new InvalidOperationException($"Tenant isolation was left suppressed by {http.Request.Method} {http.Request.Path}.");
+    }
+});
 if (app.Configuration.GetValue("Payroll:BehindProxy", false)) app.UseForwardedHeaders();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<RequestMetricsMiddleware>();
@@ -128,7 +151,7 @@ app.MapGet("/health/ready", async (PayrollDbContext db, CancellationToken ct) =>
 {
     try
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation();
         var stuck = await db.NotificationMessages.CountAsync(m => m.Status == Ecosys.Payroll.Domain.Payroll.NotificationStatus.Failed && m.CreatedAt > DateTimeOffset.UtcNow.AddDays(-1), ct);
         return Results.Ok(new { status = "ready", database = "ok", failedNotifications24h = stuck });
     }
@@ -177,6 +200,8 @@ app.MapFallbackToFile("index.html").AllowAnonymous();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<PayrollDbContext>();
+    // Safe on a rolling deploy: EF Core (Npgsql 9+) locks the migrations history table while migrating, so a second
+    // instance waits and then finds nothing to apply. Set Payroll:MigrateOnStartup=false to migrate from a release step.
     if (app.Configuration.GetValue("Payroll:MigrateOnStartup", true)) await db.Database.MigrateAsync();
     var seeder = scope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
     await seeder.SeedPlatformRulesAsync();
@@ -253,6 +278,23 @@ if (args.FirstOrDefault() == "create-platform-admin")
         Console.Error.WriteLine($"create-platform-admin: {ex.Message}");
         return 2;
     }
+}
+
+// One-off command: re-encrypt every encrypted column under the current key version, then exit (DATA-01).
+//   1. add the new key as Payroll__Encryption__Keys__2 (keep the old one) and set Payroll__Encryption__CurrentVersion=2
+//   2. docker compose run --rm payroll rotate-encryption
+//   3. when it reports nothing left on an older key, remove the old key from configuration
+if (args.FirstOrDefault() == "rotate-encryption")
+{
+    using var scope = app.Services.CreateScope();
+    var rotation = scope.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Security.EncryptionRotation>();
+    var encryptor = scope.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Security.FieldEncryptor>();
+    Console.WriteLine($"Re-encrypting under key version {encryptor.CurrentVersion} (keys configured: {string.Join(", ", encryptor.Versions.Order())})...");
+    foreach (var (table, rows) in await rotation.RotateAsync()) Console.WriteLine($"  {table,-32} {rows,8} rows");
+    var stale = (await rotation.StaleAsync()).Where(c => c.Stale > 0).ToList();
+    foreach (var c in stale) Console.WriteLine($"  still on an older key or unencrypted: {c.Table}.{c.Column} ({c.Stale})");
+    Console.WriteLine(stale.Count == 0 ? "Done. Every encrypted value uses the current key; older keys can be removed." : "Some values were not rewritten; run the command again.");
+    return stale.Count == 0 ? 0 : 1;
 }
 
 await app.RunAsync();

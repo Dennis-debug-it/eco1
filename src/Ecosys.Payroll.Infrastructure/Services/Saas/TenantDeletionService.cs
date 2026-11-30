@@ -24,12 +24,14 @@ public sealed class TenantDeletionService(PayrollDbContext db)
     /// </summary>
     public async Task<Dictionary<string, int>> PurgeAsync(Guid tenantId, Func<Dictionary<string, int>, Task> beforeCommit, CancellationToken ct)
     {
-        db.IgnoreTenantFilter = true;
+        using var isolationOff = db.SuppressTenantIsolation(); // works across every organisation
         var owned = TenantTables().ToList();
         var ownedTypes = owned.Select(o => o.Type).ToHashSet();
         var counts = new Dictionary<string, int>();
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // The audit trail is append-only in the database; this transaction alone may clear this organisation's rows from it.
+        await db.Database.ExecuteSqlRawAsync("SELECT set_config('ecosys.purge_tenant', {0}, true)", [tenantId.ToString()], ct);
         // Clear optional links between the organisation's own rows first, so no table waits on another (or on itself).
         foreach (var (type, table, tenantColumn) in owned)
             foreach (var fk in type.GetForeignKeys().Where(f => ownedTypes.Contains(f.PrincipalEntityType) && f.Properties.All(p => p.IsNullable)))

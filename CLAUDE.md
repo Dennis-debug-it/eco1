@@ -31,6 +31,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
 ## Rules of the codebase
 
 - **Money is `decimal`.** Never use `double` or `float`. Round through `RoundingRule`.
+- **Statutory sign-off is enforced.** `StatutoryVerificationService.EnsureVerifiedAsync` refuses to approve a run that used a rule version the organisation hasn't verified (with evidence, by someone other than its approver) while `Payroll:RequireStatutoryVerification` is on (production default).
 - **Nothing statutory is hardcoded.** Rates, thresholds, caps and reliefs live in `StatutoryRuleVersion`. A change is a new effective-dated version, never an edit of an approved one. Seed versions live in `KenyaStatutoryRules`. Platform-wide versions can also be drafted in the operator console (Reference data) by a platform administrator and approved by a different one (`platform.statutory.*`); organisations never touch them.
 - **The engine is pure.** `Ecosys.Payroll.Engine` has no DB, HTTP or clock access. `PayrollInputAssembler` builds its inputs.
 - **Tenant safety:**
@@ -38,13 +39,19 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - query filters handle reads
   - `SaveChangesAsync` stamps inserts and rejects cross-tenant legal-entity references
   - validate other foreign IDs from request bodies against the caller's legal entity (see `EmployeeEndpoints.ValidateReferencesAsync`)
+  - cross-organisation work turns isolation off only for a scope: `using var _ = db.SuppressTenantIsolation();` (or `using (...)` around just the lookup). `IgnoreTenantFilter` is read-only; a request that ends with isolation off fails outside production. `TenantIsolationTests` sweeps every list endpoint with two organisations.
 - **Authorisation** goes in the service or endpoint via `ITenantContext.Require(Permissions.X)`. Keep salary data behind `salary.read`, including totals: `reports.read` alone shows headcounts and progress, never pay.
   - Only `IsSystem` (seeders, provisioning, background jobs) passes every check and skips separation of duties. No role does, not even `PlatformAdministrator`.
+  - Accounts with more than the Employee role are managed only with `users.manage` (tenant administrators). HR administrators manage employee-only accounts. Nobody changes their own roles.
+  - Never return a credential in an API response for an account with more than employee access: reset by emailed link (`PasswordResetEndpoints.IssueLink`).
+  - Anything that removes a credential or second factor rotates the security stamp and calls `SessionValidator.Invalidate`.
+  - The payroll approval workflow (`AllowPreparerToApprove`, `RequireReviewBeforeApproval`, `MinimumApprovals`) changes only with `payroll.policy`, through `ApprovalWorkflowGuard`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.
 - **Approved runs are immutable.** Call `PayrollRun.EnsureEditable()` before any change. Use adjustments or reversal for corrections.
+- **Concurrency.** `PayrollRun`, `PaymentBatch`, `PayrollPayment` and `User` carry xmin as a concurrency token. A method that decides something about a run calls `db.Claim(run)` after loading it, so a concurrent decision fails with `DbUpdateConcurrencyException` (409 `CONCURRENT_UPDATE`) instead of both being saved.
 - **Two-step verification** is `User.MfaMethod`: an authenticator app (`Totp`) or a one-time code sent by `OneTimeCodes` (email now; SMS and call will add an enum value and a channel there). Codes are stored only as a hash, used once, last 10 minutes, and wrong ones count towards the lockout. Operator accounts keep the authenticator app. A password reset asks for a second factor only with the authenticator method, because an emailed code would go to the same mailbox as the link.
 - **Sensitive fields** use `FieldEncryptor` converters. Mask them (`FieldEncryptor.Mask`) in logs, audit details and read-only views.
-- **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work.
+- **Audit** every state change or sensitive change with `AuditService.Record`, in the same unit of work. The audit log is append-only in the database (a trigger refuses UPDATE, DELETE and TRUNCATE): never change or remove audit rows. `AuditIntegrity` seals each finished day with a chained hash; `/reports/audit/integrity` re-checks it.
 - **New settings fields** on JSON-mapped types (`PayrollSettings`) load as `default` for existing rows. Add a backfill migration and defensive defaults.
 - **Notifications** go through `NotificationService` (outbox). Never put salary figures in a message.
 - **HR modules pay through `ScheduledPayItem`**, not by editing runs. Use `SystemComponents.EnsureAsync` for the component codes. The run claims items at calculate, marks them processed at finalise and releases them on reversal.
@@ -56,7 +63,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Read features and limits from `Entitlements`, never from the plan: they include the operator's per-organisation overrides (`TenantFeatureOverride`, `Subscription.Max*Override`).
   - Staff accounts (users with any role besides Employee) count against `MaxUsers`; call `EnsureCanAddUsersAsync` wherever an account becomes one. Self-service accounts never count.
   - Read-only accounts must keep reads and exports working. Only `/auth` and `/billing` accept writes.
-  - Cross-tenant billing work belongs in `BillingService` (tenant filter off). Write its audit rows to the customer's tenant.
+  - Cross-tenant billing work belongs in `BillingService` (each public method holds a `SuppressTenantIsolation` scope). Write its audit rows to the customer's tenant.
   - Call `EntitlementCache.Invalidate` after changing a subscription in a request.
   - The operator console (`/api/platform`) never returns employee or payroll data.
   - Read SaaS settings by injecting `SaasOptions` (scoped: the server configuration plus the operator's console changes from `PlatformSettingsService`). Never call `SaasOptions.From(config)` outside that service. New `PlatformSettings` fields are nullable, meaning "use the configuration".
@@ -76,6 +83,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Support access (`SupportAccessGrant`, in the customer's organisation): an operator asks, a tenant administrator approves (`support.approve`), or a platform administrator opens it in an emergency and the administrators are emailed at once. Sessions use a per-tab token checked against the grant on every request by `SupportSessionMiddleware`. That middleware applies only `SupportAccess.PermissionsFor(scope, pay)`, keeps sessions out of `SupportAccess.OutOfBounds`, and records each request as `support.request`. Never give a support session payroll approval, payment, billing, keys or user administration.
 - **Payslips** carry balances captured at issue (`Payslip.NssfContributionsToDate`, `LeaveBalances`, from `PayslipFacts`) so reprints match. Never show the employer's total cost or medical premiums to employees.
 - **Dependants and beneficiaries** change only through `DependantService`: documents, then verify, then approve by a different person. Only approved records count (medical cover, death-in-service dues).
+- **Recruitment.** A requisition's hiring manager (`HiringManagerEmployeeId`, defaulting to the department's manager) and interview panellists work without `hr.recruitment`: check `Hiring.RequireHrOrHiringManagerAsync`, and return applications through `Hiring.View` so the offered salary needs `salary.read`. Candidate emails go through `CandidateEmailService` (per-entity templates, a draft HR can edit, then send); invitations carry an .ics attachment and calendar links. Interview times are Nairobi time.
 - **Offer letters** go through `OfferLetterService`. They state the salary: drafting and sending need `salary.write`, reading needs `salary.read`, and emails to the candidate carry the link but never the figures. A sent letter is frozen; changing the offer needs the letter withdrawn.
 - **Contracts and variation letters** go through `ContractService` (templates, draft, issue, signed-copy upload). They state pay: access needs `salary.read` plus `hr.documents` or `salary.write`, and contract-category employee documents need `salary.read` unless the employee is viewing their own.
 - **Company documents** draw their header with `LetterheadService.BrandAsync(legalEntityId)` and `Brand.Draw`. Pass the brand to every renderer of a company document.
@@ -88,6 +96,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - `/api/v1` shapes are a contract: add fields, never rename or remove them. Reuse the screen endpoints' shared methods (`EmployeeEndpoints.CreateAsync` and the like) so both run the same checks.
   - Webhook events come from audit actions (`IntegrationEventTypes.ForAuditAction`). Give a new event an audit action and a mapping there, and never put pay figures in a payload.
   - Webhook addresses must pass `WebhookAddress`. Never allow private targets outside Development.
+- **Disciplinary documents** are shared with the employee they concern (default) or kept internal. Check `DisciplinaryAccess`: staff need `hr.documents` and `hr.cases`, line managers never see them, and nobody handles unshared disciplinary material about themselves. Never name them in emails.
 - **Uploads** go through `FileStore`, never raw. Serve files only via `/files/{id}`, which re-checks access to the owning record.
 
 ## Layout

@@ -110,9 +110,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
     public async Task<Entitlements> GetEntitlementsAsync(Guid tenantId, CancellationToken ct = default)
     {
         if (!_options.Enabled) return Entitlements.Unrestricted;
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        using (db.SuppressTenantIsolation())
         {
             var row = await db.Subscriptions.Where(s => s.TenantId == tenantId)
                 .Join(db.Plans.IgnoreQueryFilters(), s => s.PlanId, p => p.Id, (s, p) => new { s, p }).AsNoTracking().FirstOrDefaultAsync(ct);
@@ -125,7 +123,6 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
                 row.s.MaxLegalEntitiesOverride ?? row.p.MaxLegalEntities, row.s.TrialEndsOn, row.s.ActivatedAt is not null, row.s.CancelAtPeriodEnd,
                 row.s.SuspensionReason, row.s.MaxUsersOverride ?? row.p.MaxUsers);
         }
-        finally { db.IgnoreTenantFilter = was; }
     }
 
     public Task<int> HeadcountAsync(CancellationToken ct = default) => db.Employees.CountAsync(e => CountedStatuses.Contains(e.Status), ct);
@@ -232,9 +229,7 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
         if (!plan.IsPublic && !operatorAssigned) throw new DomainException($"The {plan.Name} plan is arranged with our sales team.", "VALIDATION");
         foreach (var i in new[] { sub.Interval, sub.NextInterval ?? BillingInterval.Monthly }.Where(i => i != BillingInterval.Monthly && !plan.Offers(i)))
             throw new DomainException($"The {plan.Name} plan isn't offered {i.ToString().ToLowerInvariant()}. Switch to monthly billing first.", "VALIDATION");
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        using (db.SuppressTenantIsolation())
         {
             // Limits agreed for this customer stay with them when the plan changes.
             var headcount = await db.Employees.CountAsync(e => e.TenantId == sub.TenantId && CountedStatuses.Contains(e.Status), ct);
@@ -247,7 +242,6 @@ public sealed class SubscriptionService(PayrollDbContext db, ITenantContext tena
             if ((sub.MaxUsersOverride ?? plan.MaxUsers) is { } maxU && staff > maxU)
                 throw new PlanLimitException($"The {plan.Name} plan covers {maxU} staff accounts and you have {staff}.");
         }
-        finally { db.IgnoreTenantFilter = was; }
         sub.PlanId = plan.Id;
     }
 

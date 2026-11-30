@@ -176,12 +176,14 @@ public static class SupportAccessEndpoints
 
     private static async Task NotifyOperatorAsync(PayrollDbContext db, NotificationService notify, SupportAccessGrant grant, string outcome, CancellationToken ct)
     {
-        var was = db.IgnoreTenantFilter;
-        db.IgnoreTenantFilter = true;
-        try
+        // The operator lives in the platform organisation: only these two lookups cross organisations.
+        User? op; string org;
+        using (db.SuppressTenantIsolation())
         {
-            var op = await db.Users.FirstOrDefaultAsync(u => u.Id == grant.OperatorUserId, ct);
-            var org = await db.Tenants.Where(t => t.Id == grant.TenantId).Select(t => t.Name).FirstAsync(ct);
+            op = await db.Users.FirstOrDefaultAsync(u => u.Id == grant.OperatorUserId, ct);
+            org = await db.Tenants.Where(t => t.Id == grant.TenantId).Select(t => t.Name).FirstAsync(ct);
+        }
+        {
             if (op is null) return;
             notify.Enqueue(NotificationChannel.Email, op.Email, op.DisplayName, $"support.access.{outcome}", $"{org} {outcome} your support access request",
                 outcome == "approved"
@@ -190,6 +192,5 @@ public static class SupportAccessEndpoints
                 // Filed under the customer's organisation, where the grant lives: a request there can't write to the platform's.
                 nameof(SupportAccessGrant), grant.Id, grant.TenantId);
         }
-        finally { db.IgnoreTenantFilter = was; }
     }
 }
