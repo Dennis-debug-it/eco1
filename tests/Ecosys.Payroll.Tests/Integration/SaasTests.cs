@@ -401,6 +401,9 @@ public partial class SaasTests(SaasFixture app) : IClassFixture<SaasFixture>
         var extended = await ops.PostJson($"{P}/tenants/{tenantId}/extend-trial", new { until });
         Assert.Equal("Trialing", extended["status"].Str());
         Assert.Equal(until, (await SubscriptionAsync(tenantId)).TrialEndsOn);
+        // The customer is told the new date.
+        var told = await app.WithDbAsync(tenantId, db => db.NotificationMessages.Where(m => m.Template == "billing.trial.extended").Select(m => m.Subject).ToListAsync());
+        Assert.Contains(told, m => m.Contains(until.ToString("d MMMM yyyy")));
 
         // An operator suspension during the trial can be lifted by extending the trial too.
         await ops.PostJson($"{P}/tenants/{tenantId}/suspend", new { reason = "Checking identity again" });

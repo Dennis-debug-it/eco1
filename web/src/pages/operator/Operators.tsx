@@ -7,7 +7,7 @@ import { roleHint, roleLabel } from './shared'
 
 type Operator = {
   id: string; email: string; displayName: string; roles: string[]; isActive: boolean; mfaEnabled: boolean; lastLoginAt?: string
-  lockedUntil?: string; mustChangePassword: boolean; createdAt: string
+  lockedUntil?: string; mustChangePassword: boolean; createdAt: string; invitation?: 'Pending' | 'Expired' | null; invitationExpiresAt?: string | null
 }
 
 export default function OperatorsPage() {
@@ -18,11 +18,16 @@ export default function OperatorsPage() {
   const [invite, setInvite] = useState(false)
   const [roles, setRoles] = useState<Operator | null>(null)
   const [reason, setReason] = useState<{ op: Operator; kind: 'deactivate' | 'mfa' } | null>(null)
-  const [password, setPassword] = useState<{ op: Operator; value: string } | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const act = useMutation({ mutationFn: ({ op, path }: { op: Operator; path: string }) => api.post(`/api/platform/operators/${op.id}/${path}`, {}), onSuccess: refresh })
+  // Both email the operator a link: nobody but its owner ever learns an operator's password.
   const reset = useMutation({
-    mutationFn: (op: Operator) => api.post<{ temporaryPassword: string }>(`/api/platform/operators/${op.id}/password`, {}),
-    onSuccess: (r, op) => { setPassword({ op, value: r.temporaryPassword }); refresh() },
+    mutationFn: (op: Operator) => api.post<{ emailedTo: string }>(`/api/platform/operators/${op.id}/password`, {}),
+    onSuccess: r => { setNotice(`A reset link was emailed to ${r.emailedTo}. It works for one hour, and their sessions have ended.`); refresh() },
+  })
+  const resend = useMutation({
+    mutationFn: (op: Operator) => api.post<{ emailedTo: string }>(`/api/platform/operators/${op.id}/invite`, {}),
+    onSuccess: r => { setNotice(`A new invitation was emailed to ${r.emailedTo}. The earlier link no longer works; the new one lasts 3 days.`); refresh() },
   })
   return (
     <>
@@ -33,7 +38,8 @@ export default function OperatorsPage() {
         {OperatorRoles.map(r => <div key={r} className="card small"><b>{roleLabel[r]}</b><div className="muted">{roleHint[r]}</div></div>)}
       </div>
       <div className="card">
-        <ErrorBox error={q.error ?? act.error ?? reset.error} />
+        <ErrorBox error={q.error ?? act.error ?? reset.error ?? resend.error} />
+        {notice && <div className="alert info">{notice}</div>}
         {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No operators.</Empty> : <div className="table-wrap"><table>
           <thead><tr><th>Operator</th><th>Role</th><th>Sign-in</th><th>Last sign-in</th><th /></tr></thead>
           <tbody>{q.data.map(o => {
@@ -42,8 +48,9 @@ export default function OperatorsPage() {
               <td>{o.displayName}{self && <span className="muted"> (you)</span>}<div className="small muted">{o.email}</div></td>
               <td>{o.roles.map(r => roleLabel[r] ?? r).join(', ')}</td>
               <td>
-                {!o.isActive ? <Badge status="Cancelled">Deactivated</Badge> : o.mustChangePassword ? <Badge status="Warning">Password not yet chosen</Badge> : <Badge status="Active">Active</Badge>}
+                {!o.isActive ? <Badge status="Cancelled">Deactivated</Badge> : o.invitation === 'Pending' ? <Badge status="Warning">Invited</Badge> : o.invitation === 'Expired' ? <Badge status="Error">Invitation expired</Badge> : o.mustChangePassword ? <Badge status="Warning">Password not yet chosen</Badge> : <Badge status="Active">Active</Badge>}
                 {o.isActive && !o.mfaEnabled && <div className="small muted">No authenticator yet</div>}
+                {o.invitation === 'Pending' && o.invitationExpiresAt && <div className="small muted">Link works until {fmt.dateTime(o.invitationExpiresAt)}</div>}
                 {o.lockedUntil && new Date(o.lockedUntil) > new Date() && <div className="small muted">Locked until {fmt.dateTime(o.lockedUntil)}</div>}
               </td>
               <td>{fmt.dateTime(o.lastLoginAt)}</td>
@@ -53,7 +60,9 @@ export default function OperatorsPage() {
                   ? <button className="btn sm danger" onClick={() => setReason({ op: o, kind: 'deactivate' })}>Deactivate</button>
                   : <button className="btn sm" disabled={act.isPending} onClick={() => act.mutate({ op: o, path: 'reactivate' })}>Reactivate</button>}{' '}
                 {o.isActive && <>
-                  <button className="btn sm" disabled={reset.isPending} onClick={() => reset.mutate(o)}>Reset password</button>{' '}
+                  {o.invitation
+                    ? <button className="btn sm" disabled={resend.isPending} onClick={() => { if (confirm(`Email ${o.displayName} a new invitation link? The earlier one stops working.`)) resend.mutate(o) }}>Resend invitation</button>
+                    : <button className="btn sm" disabled={reset.isPending} onClick={() => { if (confirm(`Email ${o.displayName} a link to choose a new password? Their sessions end.`)) reset.mutate(o) }}>Reset password</button>}{' '}
                   {o.mfaEnabled && <button className="btn sm" onClick={() => setReason({ op: o, kind: 'mfa' })}>Reset authenticator</button>}{' '}
                   <button className="btn sm" disabled={act.isPending} onClick={() => act.mutate({ op: o, path: 'sessions/revoke' })}>Sign out everywhere</button>
                 </>}
@@ -74,11 +83,6 @@ export default function OperatorsPage() {
         onConfirm={async r => { await api.post(`/api/platform/operators/${reason.op.id}/mfa/reset`, { reason: r }); refresh() }}>
         <p className="small">Only for a lost or replaced phone. Confirm who is asking before you do this. They set up a new authenticator at their next sign-in.</p>
       </ReasonDialog>}
-      {password && <Modal title="New one-time password" onClose={() => setPassword(null)}>
-        <dl className="kv"><dt>Operator</dt><dd>{password.op.email}</dd><dt>Sign-in code</dt><dd className="mono">platform</dd><dt>One-time password</dt><dd className="mono">{password.value}</dd></dl>
-        <p className="small">Give it to them directly, not by email. It will not be shown again, and they choose their own password at sign-in.</p>
-        <button className="btn primary" onClick={() => setPassword(null)}>Done</button>
-      </Modal>}
     </>
   )
 }
@@ -94,11 +98,11 @@ function RoleChoice({ value, onChange }: { value: string[]; onChange: (v: string
 
 function InviteDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ email: '', name: '', roles: ['PlatformOperations'] })
-  const save = useMutation({ mutationFn: () => api.post<{ email: string; signInCode: string; temporaryPassword: string }>('/api/platform/operators', f) })
+  const save = useMutation({ mutationFn: () => api.post<{ email: string; signInCode: string; expiresAt?: string }>('/api/platform/operators', f) })
   if (save.data) return (
     <Modal title="Operator invited" onClose={onClose}>
-      <dl className="kv"><dt>Sign-in code</dt><dd className="mono">{save.data.signInCode}</dd><dt>Email</dt><dd>{save.data.email}</dd><dt>One-time password</dt><dd className="mono">{save.data.temporaryPassword}</dd></dl>
-      <p className="small">Give the password to them directly, not by email. It will not be shown again. At first sign-in they choose their own password and set up an authenticator app.</p>
+      <dl className="kv"><dt>Sign-in code</dt><dd className="mono">{save.data.signInCode}</dd><dt>Email</dt><dd>{save.data.email}</dd><dt>Link works until</dt><dd>{fmt.dateTime(save.data.expiresAt)}</dd></dl>
+      <p className="small">We emailed them a link to choose their own password; nobody else ever sees it. They then set up an authenticator app. If the link expires, use Resend invitation.</p>
       <button className="btn primary" onClick={onClose}>Done</button>
     </Modal>
   )

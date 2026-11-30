@@ -1,6 +1,7 @@
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
+using Ecosys.Payroll.Domain.Payroll;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Seed;
@@ -27,19 +28,36 @@ public static class OperatorAccountEndpoints
         g.MapGet("", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
             Results.Ok((await Operators(db, ctx, ct)).OrderBy(u => u.DisplayName).Select(View))).Need(PlatformPermissions.OperatorsManage);
 
-        g.MapPost("", async (InviteOperatorBody b, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
+        // The new operator chooses their own password from an emailed, single-use link: nobody else ever knows it.
+        g.MapPost("", async (InviteOperatorBody b, ITenantContext ctx, PayrollDbContext db, AuditService audit, NotificationService notify,
+            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
         {
             var email = (b.Email ?? "").Trim().ToLowerInvariant();
             if (!email.Contains('@') || email.Length > 254) throw new DomainException("Enter a valid email address.", "VALIDATION");
             if (string.IsNullOrWhiteSpace(b.Name)) throw new DomainException("Enter the operator's name.", "VALIDATION");
             var roles = ValidRoles(b.Roles);
             if (await db.Users.AnyAsync(u => u.TenantId == ctx.TenantId && u.Email == email, ct)) throw new DomainException($"{email} already has an operator account.", "DUPLICATE");
-            var password = AuthEndpoints.TemporaryPassword();
-            var u = new User { TenantId = ctx.RequireTenant(), Email = email, DisplayName = b.Name.Trim(), PasswordHash = PasswordHasher.Hash(password), Roles = roles, MustChangePassword = true };
+            var u = new User { TenantId = ctx.RequireTenant(), Email = email, DisplayName = b.Name.Trim(), Roles = roles };
+            Invite(u, ctx, notify, config, env, logs);
             db.Users.Add(u);
             audit.Record("platform.operator.invited", nameof(User), u.Id, new { u.Email, u.Roles });
             await db.SaveChangesAsync(ct);
-            return Results.Ok(new { operatorId = u.Id, signInCode = PlatformAdminProvisioner.PlatformSlug, u.Email, temporaryPassword = password });
+            return Results.Ok(new { operatorId = u.Id, signInCode = PlatformAdminProvisioner.PlatformSlug, u.Email, emailedTo = u.Email, expiresAt = u.PasswordResetExpiresAt });
+        }).Need(PlatformPermissions.OperatorsManage);
+
+        // A fresh invitation for an operator who hasn't signed in yet (the first one expired or went astray).
+        g.MapPost("/{id:guid}/invite", async (Guid id, ITenantContext ctx, PayrollDbContext db, AuditService audit, NotificationService notify,
+            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            var (u, _) = await TargetAsync(id, ctx, db, ct, notSelf: "You already have an account.");
+            if (!u.IsActive) throw new InvalidStateException("Reactivate the account before inviting them.");
+            if (!PasswordResetEndpoints.AwaitingFirstSignIn(u)) throw new InvalidStateException($"{u.DisplayName} has already signed in. Reset their password instead.");
+            if (PasswordResetEndpoints.InvitedJustNow(u, DateTimeOffset.UtcNow)) throw new DomainException("An invitation was sent under a minute ago.", "TOO_SOON");
+            Invite(u, ctx, notify, config, env, logs);
+            u.FailedLoginCount = 0; u.LockedUntil = null;
+            audit.Record("platform.operator.invitation_resent", nameof(User), u.Id, new { u.Email });
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { emailedTo = u.Email, expiresAt = u.PasswordResetExpiresAt });
         }).Need(PlatformPermissions.OperatorsManage);
 
         g.MapPut("/{id:guid}/roles", async (Guid id, OperatorRolesBody b, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, CancellationToken ct) =>
@@ -68,16 +86,19 @@ public static class OperatorAccountEndpoints
             return await Changed(u, "platform.operator.reactivated", null, db, sessions, audit, ct);
         }).Need(PlatformPermissions.OperatorsManage);
 
-        // A new one-time password; the operator chooses their own at next sign-in.
-        g.MapPost("/{id:guid}/password", async (Guid id, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, CancellationToken ct) =>
+        // Emails the operator a single-use link to choose a new password (nobody else learns it) and ends their sessions.
+        g.MapPost("/{id:guid}/password", async (Guid id, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, NotificationService notify,
+            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
         {
             var (u, _) = await TargetAsync(id, ctx, db, ct, notSelf: "Change your own password from your security settings.");
-            var password = AuthEndpoints.TemporaryPassword();
-            u.PasswordHash = PasswordHasher.Hash(password);
-            u.MustChangePassword = true; u.FailedLoginCount = 0; u.LockedUntil = null; u.PasswordChangedAt = DateTimeOffset.UtcNow;
-            PasswordResetEndpoints.ClearResetToken(u);
-            await Changed(u, "platform.operator.password_reset", null, db, sessions, audit, ct);
-            return Results.Ok(new { temporaryPassword = password });
+            if (!u.IsActive) throw new InvalidStateException("Reactivate the account first.");
+            u.FailedLoginCount = 0; u.LockedUntil = null;
+            var link = PasswordResetEndpoints.IssueLink(u, config, DateTimeOffset.UtcNow);
+            notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "platform.operator.password_reset",
+                new Dictionary<string, string?> { ["by"] = ctx.UserName, ["email"] = u.Email, ["link"] = link }, nameof(User), u.Id);
+            if (env.IsDevelopment()) logs.CreateLogger("Operators").LogInformation("Password reset link for operator {Email}: {Link}", u.Email, link);
+            await Changed(u, "platform.operator.password_reset", new { method = "link" }, db, sessions, audit, ct);
+            return Results.Ok(new { emailedTo = u.Email });
         }).Need(PlatformPermissions.OperatorsManage);
 
         // For a lost authenticator. The operator must enrol a new one at next sign-in.
@@ -100,7 +121,21 @@ public static class OperatorAccountEndpoints
     {
         u.Id, u.Email, u.DisplayName, roles = u.Roles.Where(Roles.IsPlatform).Order(), u.IsActive, u.MfaEnabled, u.LastLoginAt, u.LockedUntil,
         u.MustChangePassword, u.CreatedAt,
+        invitation = PasswordResetEndpoints.InvitationState(u, DateTimeOffset.UtcNow),
+        invitationExpiresAt = PasswordResetEndpoints.AwaitingFirstSignIn(u) ? u.PasswordResetExpiresAt : null,
     };
+
+    private static void Invite(User u, ITenantContext ctx, NotificationService notify, IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs)
+    {
+        if (config["Auth:Mode"] == "Ecosys") throw new InvalidStateException("Accounts sign in through the shared Ecosys identity service on this server.");
+        var link = PasswordResetEndpoints.Invite(u, config, DateTimeOffset.UtcNow);
+        notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "platform.operator.invited", new Dictionary<string, string?>
+        {
+            ["by"] = ctx.UserName, ["email"] = u.Email, ["organisation_code"] = PlatformAdminProvisioner.PlatformSlug, ["link"] = link,
+            ["days"] = PasswordResetEndpoints.InvitationLifetime.TotalDays.ToString("0"),
+        }, nameof(User), u.Id);
+        if (env.IsDevelopment()) logs.CreateLogger("Operators").LogInformation("Invitation link for operator {Email}: {Link}", u.Email, link);
+    }
 
     /// <summary>Everyone in the caller's (platform) organisation. The console's group filter has turned the tenant filter off, so scope explicitly.</summary>
     private static Task<List<User>> Operators(PayrollDbContext db, ITenantContext ctx, CancellationToken ct) =>

@@ -10,7 +10,7 @@ import MfaEnrol, { useCountdown } from '../components/MfaEnrol'
 import ChangePassword from '../components/ChangePassword'
 import { SegregationReport } from '../components/SegregationReport'
 
-type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; mfaMethod?: 'Authenticator' | 'Email' | null; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string }
+type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; mfaMethod?: 'Authenticator' | 'Email' | null; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string; invitation?: 'Pending' | 'Expired' | null; invitationExpiresAt?: string | null }
 type Notification = { id: string; channel: string; recipient: string; recipientName?: string; template: string; subject: string; status: string; attempts: number; sentAt?: string; lastError?: string; createdAt: string }
 const human = (r: string) => r.replace(/([A-Z])/g, ' $1').trim()
 
@@ -86,8 +86,21 @@ function Users() {
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => api.get<{ role: string; permissions: string[] }[]>('/api/payroll/auth/roles') })
   const les = useLegalEntities()
   const [show, setShow] = useState(false)
-  const [f, setF] = useState({ email: '', displayName: '', password: '', phone: '', roles: [] as string[], employeeId: '', legalEntityIds: [] as string[] })
-  const m = useMutation({ mutationFn: () => api.post('/api/payroll/auth/users', { ...f, employeeId: f.employeeId || null, phone: f.phone || null }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['users'] }); setShow(false) } })
+  const blank = { email: '', displayName: '', password: '', phone: '', roles: [] as string[], employeeId: '', legalEntityIds: [] as string[] }
+  const [f, setF] = useState(blank)
+  // Staff accounts are always invited by email, so only their owner knows the password. An employee-only account can
+  // instead get a password to hand over in person (people without a work mailbox).
+  const [handOver, setHandOver] = useState(false)
+  const withPassword = handOver && f.roles.length > 0 && employeeOnly(f.roles)
+  const [notice, setNotice] = useState<string | null>(null)
+  const m = useMutation({
+    mutationFn: () => api.post<{ invited: boolean; email: string }>('/api/payroll/auth/users', { ...f, password: withPassword ? f.password : null, employeeId: f.employeeId || null, phone: f.phone || null }),
+    onSuccess: r => {
+      qc.invalidateQueries({ queryKey: ['users'] }); setShow(false); setF(blank); setHandOver(false)
+      setNotice(r.invited ? `An invitation was emailed to ${r.email}. They choose their own password from the link, which works for 3 days.` : `The account for ${r.email} is ready. Give them the password in person; they choose their own at first sign-in.`)
+    },
+  })
+  const invite = useMutation({ mutationFn: (u: User) => api.post<{ emailedTo: string }>(`/api/payroll/auth/users/${u.id}/invite`), onSuccess: r => { setNotice(`A new invitation was emailed to ${r.emailedTo}. The earlier link no longer works; the new one lasts 3 days.`); refresh() } })
   const reset = useMutation({ mutationFn: (id: string) => api.post(`/api/payroll/auth/users/${id}/mfa/reset`), onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }) })
   const toggle = (r: string) => setF({ ...f, roles: f.roles.includes(r) ? f.roles.filter(x => x !== r) : [...f.roles, r] })
   const refresh = () => qc.invalidateQueries({ queryKey: ['users'] })
@@ -100,15 +113,18 @@ function Users() {
     <>
       <div className="actions" style={{ marginBottom: 12 }}><button className="btn primary" onClick={() => setShow(true)}>New user</button><span className="muted small">Salary visibility is a separate permission — HR administrators do not see remuneration by default.</span></div>
       <div className="grid c2">
-        <div className="card"><h2>Users</h2><ErrorBox error={reset.error ?? unlock.error ?? resetPwd.error} />
+        <div className="card"><h2>Users</h2><ErrorBox error={reset.error ?? unlock.error ?? resetPwd.error ?? invite.error} />
+          {notice && <div className="alert info">{notice}</div>}
           {resetPwd.data?.temporaryPassword && <div className="alert info">One-time password for {resetPwd.data.user.displayName}: <b className="mono">{resetPwd.data.temporaryPassword}</b>. Give it to them in person. It works once; they choose their own at sign-in. It won't be shown again.</div>}
           {resetPwd.data?.emailedTo && <div className="alert info">A reset link was emailed to {resetPwd.data.emailedTo}. It works for one hour. Their sessions have ended.</div>}
           {!admin && <p className="small muted">You can manage self-service (employee) accounts. A tenant administrator manages accounts with payroll, HR or administrator access.</p>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
-          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">{u.mfaMethod === 'Email' ? 'Email' : 'App'}</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
+          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">{u.mfaMethod === 'Email' ? 'Email' : 'App'}</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.invitation === 'Pending' ? <span title={`Link works until ${fmt.dateTime(u.invitationExpiresAt ?? undefined)}`}><Badge status="Pending">Invited</Badge></span> : u.invitation === 'Expired' ? <Badge status="Error">Invitation expired</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
             <td className="actions">{u.id !== me?.id && canManage(u) && <>
               <button className="btn sm" onClick={() => setEdit(u)}>Edit</button>
               {locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u.id)}>Unlock</button>}
-              {u.isActive && <button className="btn sm" onClick={() => { if (confirm(`Email ${u.displayName} a link to choose a new password? Their current sessions end.`)) resetPwd.mutate({ u, temporary: false }) }}>Send reset link</button>}
+              {u.isActive && (u.invitation
+                ? <button className="btn sm" disabled={invite.isPending} onClick={() => { if (confirm(`Email ${u.displayName} a new invitation link? The earlier one stops working.`)) invite.mutate(u) }}>Resend invitation</button>
+                : <button className="btn sm" onClick={() => { if (confirm(`Email ${u.displayName} a link to choose a new password? Their current sessions end.`)) resetPwd.mutate({ u, temporary: false }) }}>Send reset link</button>)}
               {u.isActive && employeeOnly(u.roles) && <button className="btn sm" onClick={() => { if (confirm(`Issue a one-time password for ${u.displayName} to hand over in person? Their current sessions end.`)) resetPwd.mutate({ u, temporary: true }) }}>One-time password</button>}
               {u.mfaEnabled && <button className="btn sm" onClick={() => { if (confirm(`Reset two-step verification for ${u.displayName}? They will need to enrol again.`)) reset.mutate(u.id) }}>Reset 2-step</button>}</>}</td></tr>)}</tbody></table></div>}</div>
         <div className="card"><h2>Roles and permissions</h2>{roles.isLoading ? <Loading /> : <table><thead><tr><th>Role</th><th>Permissions</th></tr></thead><tbody>{roles.data?.map(r => <tr key={r.role}><td><b>{human(r.role)}</b></td><td style={{ whiteSpace: 'normal' }} className="small mono">{r.permissions.join(' · ')}</td></tr>)}</tbody></table>}</div>
@@ -118,13 +134,17 @@ function Users() {
         <div className="form-grid">
           <Field label="Email *"><input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Display name *"><input value={f.displayName} onChange={e => setF({ ...f, displayName: e.target.value })} /></Field>
-          <Field label="Temporary password * (10+ chars; they change it at first sign-in)"><PasswordInput value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></Field>
           <Field label="Mobile (WhatsApp alerts)"><input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} placeholder="+2547…" /></Field>
           <Field label="Linked employee id (self-service)"><input value={f.employeeId} onChange={e => setF({ ...f, employeeId: e.target.value })} placeholder="optional" /></Field>
         </div>
         <h3>Roles</h3>{assignable.map(r => <label key={r} className="field inline"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle(r)} /> {human(r)}</label>)}
         {les.data && les.data.length > 1 && <><h3>Restrict to legal entities (none = all)</h3>{les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={f.legalEntityIds.includes(l.id)} onChange={() => setF({ ...f, legalEntityIds: f.legalEntityIds.includes(l.id) ? f.legalEntityIds.filter(x => x !== l.id) : [...f.legalEntityIds, l.id] })} /> {l.name}</label>)}</>}
-        <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setShow(false)}>Cancel</button><button className="btn primary" disabled={m.isPending || !f.email || !f.displayName || f.password.length < 10 || f.roles.length === 0} onClick={() => m.mutate()}>Create</button></div>
+        <h3>Password</h3>
+        {f.roles.length > 0 && employeeOnly(f.roles) && <label className="field inline"><input type="checkbox" checked={handOver} onChange={e => setHandOver(e.target.checked)} /> Set a password to hand over in person instead (for someone without a work mailbox)</label>}
+        {withPassword
+          ? <Field label="Temporary password * (10+ chars; they change it at first sign-in)"><PasswordInput value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></Field>
+          : <p className="small muted">We'll email {f.email || 'them'} an invitation to choose their own password. The link works for 3 days; you can resend it from this list if it expires.</p>}
+        <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setShow(false)}>Cancel</button><button className="btn primary" disabled={m.isPending || !f.email || !f.displayName || (withPassword && f.password.length < 10) || f.roles.length === 0} onClick={() => m.mutate()}>{withPassword ? 'Create' : 'Create and invite'}</button></div>
       </Modal>}
       {edit && <EditUser user={edit} roles={assignable} onClose={() => { setEdit(null); refresh() }} />}
     </>

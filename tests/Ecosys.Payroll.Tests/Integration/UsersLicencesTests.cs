@@ -10,7 +10,7 @@ public partial class SaasTests
     public async Task Users_and_licences_shows_seat_use_and_sign_in_trouble_as_counts_only()
     {
         var (admin, slug, tenantId) = await SignUpAsync("Seat Count Ltd");
-        await admin.PostJson($"{B}/auth/users", new { email = "hr@seat-count.example", displayName = "Hr Person", password = StrongPassword, roles = new[] { Roles.HrAdministrator } }, HttpStatusCode.Created);
+        await admin.PostJson($"{B}/auth/users", new { email = "hr@seat-count.example", displayName = "Hr Person", roles = new[] { Roles.HrAdministrator } }, HttpStatusCode.Created);
         await admin.PostJson($"{B}/auth/users", new { email = "worker@seat-count.example", displayName = "Shop Worker", password = StrongPassword, roles = new[] { Roles.Employee } }, HttpStatusCode.Created);
         await app.CreateClient().PostAsJsonAsync($"{B}/auth/login", new { tenant = slug, email = "hr@seat-count.example", password = "wrong-password-1" });
 

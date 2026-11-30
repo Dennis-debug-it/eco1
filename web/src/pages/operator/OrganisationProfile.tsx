@@ -28,6 +28,9 @@ export default function OrganisationProfilePage() {
   const readOnlyInTrial = !!s?.inTrialStage && ['Suspended', 'Cancelled'].includes(s.status)
   const trialOver = readOnlyInTrial && !!s?.trialEndsOn && s.trialEndsOn < isoDate(0)
   const reopensTrial = readOnlyInTrial && !trialOver
+  // Quick extensions count from the current trial end, or from today once it has passed.
+  const trialBase = s?.trialEndsOn && s.trialEndsOn > isoDate(0) ? s.trialEndsOn : isoDate(0)
+  const extendTo = (date: string) => { if (confirm(`Extend the free trial to ${fmt.date(date)}? The organisation's administrators are emailed the new date.`)) act.mutate({ path: 'extend-trial', body: { until: date } }) }
   const priced = d.plan && d.plan.monthlyBaseFee != null ? (d.plan as PlanView) : null
   return (
     <>
@@ -86,8 +89,9 @@ export default function OrganisationProfilePage() {
               {intervalsOf(priced).map(i => <option key={i} value={i}>Bill {i.toLowerCase()}</option>)}
             </select>}
             {s && s.inTrialStage && ['Trialing', 'Suspended', 'Cancelled'].includes(s.status) && <>
-              <input type="date" value={until} onChange={e => setUntil(e.target.value)} aria-label="Extend trial until" />
-              <button className="btn" disabled={act.isPending} onClick={() => act.mutate({ path: 'extend-trial', body: { until } })}>Extend trial</button>
+              {[7, 14, 30].map(n => <button key={n} className="btn" disabled={act.isPending} title={`Extend to ${fmt.date(addDays(trialBase, n))}`} onClick={() => extendTo(addDays(trialBase, n))}>Trial +{n} days</button>)}
+              <input type="date" value={until} min={isoDate(1)} onChange={e => setUntil(e.target.value)} aria-label="Extend trial until" />
+              <button className="btn" disabled={act.isPending || !until || until <= isoDate(0)} onClick={() => extendTo(until)}>Extend trial to date</button>
             </>}
             {s && !['Suspended', 'Cancelled'].includes(s.status) && <button className="btn" onClick={() => setDialog('suspend')}>Make read-only</button>}
             {s && ['Suspended', 'Cancelled', 'PastDue'].includes(s.status) && !trialOver && <button className="btn" disabled={act.isPending} onClick={() => act.mutate({ path: 'reactivate' })}>{reopensTrial ? 'Reopen trial' : 'Reactivate'}</button>}
@@ -367,4 +371,10 @@ function OperatorSupport({ id }: { id: string }) {
       </Modal>}
     </div>
   )
+}
+
+/** A YYYY-MM-DD date moved by whole days, without time-zone drift. */
+function addDays(ymd: string, days: number) {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
 }

@@ -104,15 +104,23 @@ public partial class SaasTests
         var admin = await OperatorAsync();
         var adminId = (await admin.GetJson($"{P}/me"))["userId"].Id();
 
-        // Invite: a one-time password for the platform organisation, which must be changed at first sign-in.
+        // Invite: an emailed link to choose a password. No password is ever returned, so the inviter never knows it.
         var email = $"new{Guid.NewGuid():N}"[..11] + "@operator.example";
         var invited = await admin.PostJson($"{P}/operators", new { email, name = "New Finance", roles = new[] { Roles.PlatformFinance } });
         Assert.Equal(PlatformAdminProvisioner.PlatformSlug, invited["signInCode"].Str());
-        var newcomer = await LoginAsync(PlatformAdminProvisioner.PlatformSlug, email, invited["temporaryPassword"].Str());
-        Assert.Equal("PASSWORD_CHANGE_REQUIRED", await Code(await newcomer.GetAsync($"{P}/tenants")));
+        Assert.Null(invited["temporaryPassword"]);
+        var id = invited["operatorId"].Id();
+        Assert.Equal("Pending", (await admin.GetJson($"{P}/operators")).AsArray().First(o => o!["id"].Id() == id)!["invitation"].Str());
+        // An expired invitation can be sent again, replacing the first link.
+        await app.WithDbAsync(null, async db => { var u = await db.Users.FirstAsync(x => x.Id == id); u.PasswordResetExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); return await db.SaveChangesAsync(); });
+        Assert.Equal("Expired", (await admin.GetJson($"{P}/operators")).AsArray().First(o => o!["id"].Id() == id)!["invitation"].Str());
+        Assert.Equal(email, (await admin.PostJson($"{P}/operators/{id}/invite"))["emailedTo"].Str());
+        await app.AcceptInvitationAsync(id, StrongPassword, "platform.operator.invited");
+        var newcomer = await LoginAsync(PlatformAdminProvisioner.PlatformSlug, email, StrongPassword);
+        Assert.Equal(HttpStatusCode.OK, (await newcomer.GetAsync($"{P}/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"{P}/operators/{id}/invite", new { }, PayrollApiFixture.Json)).StatusCode); // signed in now
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{P}/operators", new { email, name = "Again", roles = new[] { Roles.PlatformFinance } }, PayrollApiFixture.Json)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{P}/operators", new { email = "t@operator.example", name = "Tenant Role", roles = new[] { Roles.TenantAdministrator } }, PayrollApiFixture.Json)).StatusCode);
-        var id = invited["operatorId"].Id();
         Assert.Contains("platform.operator.invited", await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.EntityId == id).Select(a => a.Action).ToListAsync()));
 
         // Changing roles takes effect at once.
@@ -131,10 +139,12 @@ public partial class SaasTests
         Assert.Equal(HttpStatusCode.NoContent, (await admin.PostAsJsonAsync($"{P}/operators/{financeId}/deactivate", new { reason = "Left the company" }, PayrollApiFixture.Json)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await finance.GetAsync($"{P}/invoices")).StatusCode);
 
-        // A password reset issues a new one-time password and ends sessions too.
+        // A password reset emails the operator a link (no password in the response) and ends sessions too.
         var ops = await OperatorAsync(Roles.PlatformOperations);
         var opsId = (await ops.GetJson($"{P}/me"))["userId"].Id();
-        Assert.False(string.IsNullOrEmpty((await admin.PostJson($"{P}/operators/{opsId}/password"))["temporaryPassword"].Str()));
+        var reset = await admin.PostJson($"{P}/operators/{opsId}/password");
+        Assert.Null(reset["temporaryPassword"]);
+        Assert.False(string.IsNullOrEmpty(await app.EmailedTokenAsync(opsId, "platform.operator.password_reset")));
         Assert.Equal(HttpStatusCode.Unauthorized, (await ops.GetAsync($"{P}/tenants")).StatusCode);
 
         // Tenant user administration can't touch operators.

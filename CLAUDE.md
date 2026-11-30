@@ -44,6 +44,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Only `IsSystem` (seeders, provisioning, background jobs) passes every check and skips separation of duties. No role does, not even `PlatformAdministrator`.
   - Accounts with more than the Employee role are managed only with `users.manage` (tenant administrators). HR administrators manage employee-only accounts. Nobody changes their own roles.
   - Never return a credential in an API response for an account with more than employee access: reset by emailed link (`PasswordResetEndpoints.IssueLink`).
+  - An account someone else opens (tenant users, operators, console administrators) gets an emailed invitation (`PasswordResetEndpoints.Invite`, 3 days) that can be resent until its owner first signs in. Only employee-only accounts may instead be given a password by an administrator.
   - Anything that removes a credential or second factor rotates the security stamp and calls `SessionValidator.Invalidate`.
   - The payroll approval workflow (`AllowPreparerToApprove`, `RequireReviewBeforeApproval`, `MinimumApprovals`) changes only with `payroll.policy`, through `ApprovalWorkflowGuard`.
 - **Daily pay.** Set a salary's basis through `PayBasisRules.Apply`, never by hand. For a daily-paid worker, `BasicSalary` holds the monthly equivalent (daily rate × standard working days) so monthly consumers keep working; the run pays `DailyRate` × days worked from attendance, never `BasicSalary`.

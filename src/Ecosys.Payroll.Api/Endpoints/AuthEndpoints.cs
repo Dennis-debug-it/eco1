@@ -20,7 +20,9 @@ public sealed record ChangePasswordRequest(string CurrentPassword, string NewPas
 public sealed record ResetPasswordRequest(bool Temporary = false);
 public sealed record DisableMfaRequest(string Code, string Password);
 public sealed record UpdateUserRequest(string DisplayName, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, bool IsActive, string? Phone = null);
-public sealed record CreateUserRequest(string Email, string DisplayName, string Password, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, string? Phone = null);
+/// <param name="Password">Only for employee-only accounts (people without a work mailbox): a password the administrator hands
+/// over, changed at first sign-in. Leave it out to email an invitation link instead; staff accounts are always invited.</param>
+public sealed record CreateUserRequest(string Email, string DisplayName, string? Password, List<string> Roles, Guid? EmployeeId, List<Guid>? LegalEntityIds, string? Phone = null);
 public sealed record MfaCode(string Code);
 /// <summary>Method "Authenticator" (default) or "Email".</summary>
 public sealed record MfaSetupRequest(MfaMethod? Method);
@@ -272,10 +274,17 @@ public static class AuthEndpoints
         g.MapGet("/users", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
-            return Results.Ok(await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, mfaMethod = u.MfaEnabled ? u.MfaMethod.ToString() : null, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt }).ToListAsync(ct));
+            var now = DateTimeOffset.UtcNow;
+            return Results.Ok((await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, mfaMethod = u.MfaEnabled ? u.MfaMethod.ToString() : null, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt, u.PasswordResetExpiresAt }).ToListAsync(ct))
+                .Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, u.mfaMethod, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt,
+                    invitation = PasswordResetEndpoints.InvitationState(u.LastLoginAt, u.PasswordChangedAt, u.PasswordResetExpiresAt, now),
+                    invitationExpiresAt = u.LastLoginAt == null && u.PasswordChangedAt == null ? u.PasswordResetExpiresAt : null }));
         }).RequireAuthorization();
 
-        g.MapPost("/users", async (CreateUserRequest req, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService subs, CancellationToken ct) =>
+        // A new account. Its owner chooses the password from an emailed invitation link, so no administrator knows it; an
+        // employee-only account may instead get a password the administrator hands over (changed at first sign-in).
+        g.MapPost("/users", async (CreateUserRequest req, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService subs,
+            NotificationService notify, IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
         {
             ctx.Require(Permissions.OrganisationManage);
             var bad = req.Roles.Except(Roles.All).ToList();
@@ -283,15 +292,43 @@ public static class AuthEndpoints
             // Operator roles and operator accounts are managed only in the operator console.
             if (req.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
             RequireCanManage(ctx, req.Roles);
-            if (PasswordPolicy.Validate(req.Password, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
+            var invite = string.IsNullOrEmpty(req.Password);
+            if (!invite && !EmployeeOnly(req.Roles))
+                return Results.Problem("Accounts with more than employee access get an emailed invitation, so that only their owner knows the password. Leave the password out.", statusCode: 400, title: "Send an invitation instead");
+            if (!invite && PasswordPolicy.Validate(req.Password!, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
+            if (invite && config["Auth:Mode"] == "Ecosys") return Results.Problem("Accounts sign in through the shared Ecosys identity service on this server.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (await db.Users.AnyAsync(x => x.Email == req.Email.ToLowerInvariant(), ct)) return Results.Problem("A user with that email already exists.", statusCode: 409);
             if (req.Roles.Any(r => r != Roles.Employee)) await subs.EnsureCanAddUsersAsync(1, ct);
-            var u = new User { Email = req.Email.ToLowerInvariant(), DisplayName = req.DisplayName, PasswordHash = PasswordHasher.Hash(req.Password), Roles = req.Roles, EmployeeId = req.EmployeeId, LegalEntityIds = req.LegalEntityIds ?? [], Phone = Phone(req.Phone), MustChangePassword = true };
+            var u = new User { Email = req.Email.ToLowerInvariant(), DisplayName = req.DisplayName, Roles = req.Roles, EmployeeId = req.EmployeeId, LegalEntityIds = req.LegalEntityIds ?? [], Phone = Phone(req.Phone) };
+            if (invite) await InviteAsync(u, ctx, db, notify, config, env, logs, ct);
+            else { u.PasswordHash = PasswordHasher.Hash(req.Password!); u.MustChangePassword = true; }
             db.Users.Add(u);
-            audit.Record("user.created", nameof(User), u.Id, new { u.Email, u.Roles });
+            audit.Record("user.created", nameof(User), u.Id, new { u.Email, u.Roles, invited = invite });
             await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/payroll/auth/users/{u.Id}", new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId });
+            return Results.Created($"/api/payroll/auth/users/{u.Id}", new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, invited = invite });
+        }).RequireAuthorization();
+
+        // For someone whose invitation expired or went astray: a fresh link, replacing the old one. Only until they first
+        // sign in; after that it's a password reset.
+        g.MapPost("/users/{id:guid}/invite", async (Guid id, ITenantContext ctx, PayrollDbContext db, AuditService audit, NotificationService notify,
+            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
+        {
+            ctx.Require(Permissions.OrganisationManage);
+            var u = await db.Users.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(User), id);
+            if (u.Roles.Any(Roles.IsPlatform)) return Results.Problem(OperatorRolesElsewhere, statusCode: 403);
+            RequireCanManage(ctx, u.Roles);
+            if (config["Auth:Mode"] == "Ecosys") return Results.Problem("Accounts sign in through the shared Ecosys identity service on this server.", statusCode: 400);
+            if (!u.IsActive) return Results.Problem("Reactivate the account before inviting them.", statusCode: 400);
+            if (!PasswordResetEndpoints.AwaitingFirstSignIn(u))
+                return Results.Problem($"{u.DisplayName} has already signed in. Send a password reset link instead.", statusCode: 400, title: "Already signed in");
+            if (PasswordResetEndpoints.InvitedJustNow(u, DateTimeOffset.UtcNow))
+                return Results.Problem("An invitation was sent under a minute ago. Ask them to check their spam folder before sending another.", statusCode: 429, title: "Just sent");
+            await InviteAsync(u, ctx, db, notify, config, env, logs, ct);
+            u.FailedLoginCount = 0; u.LockedUntil = null;
+            audit.Record("user.invitation.resent", nameof(User), u.Id, new { u.Email });
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { emailedTo = u.Email, expiresAt = u.PasswordResetExpiresAt });
         }).RequireAuthorization();
 
         g.MapPut("/users/{id:guid}", async (Guid id, UpdateUserRequest req, ITenantContext ctx, PayrollDbContext db, SessionValidator sessions, AuditService audit, SubscriptionService subs, CancellationToken ct) =>
@@ -394,6 +431,20 @@ public static class AuthEndpoints
         string[] words = ["acacia", "baobab", "cheetah", "dhow", "eland", "flamingo", "gazelle", "hornbill", "impala", "jacaranda", "kudu", "lake", "mango", "nyati", "oryx", "pelican", "rhino", "savanna", "tusker", "umbrella", "valley", "weaver", "zebra", "kestrel"];
         var pick = () => words[System.Security.Cryptography.RandomNumberGenerator.GetInt32(words.Length)];
         return $"{pick()}-{pick()}-{pick()}-{pick()}-{System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000)}";
+    }
+
+    /// <summary>Gives the account a password nobody knows and emails its owner a single-use link to choose their own.</summary>
+    private static async Task InviteAsync(User u, ITenantContext ctx, PayrollDbContext db, NotificationService notify, IConfiguration config,
+        IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct)
+    {
+        var tenant = await db.Tenants.FirstAsync(t => t.Id == ctx.RequireTenant(), ct);
+        var link = PasswordResetEndpoints.Invite(u, config, DateTimeOffset.UtcNow);
+        notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "auth.invitation", new Dictionary<string, string?>
+        {
+            ["by"] = ctx.UserName, ["email"] = u.Email, ["organisation"] = tenant.Name, ["organisation_code"] = tenant.Slug, ["link"] = link,
+            ["days"] = PasswordResetEndpoints.InvitationLifetime.TotalDays.ToString("0"),
+        }, nameof(User), u.Id);
+        if (env.IsDevelopment()) logs.CreateLogger("Users").LogInformation("Invitation link for {Email} in {Slug}: {Link}", u.Email, tenant.Slug, link);
     }
 
     /// <summary>An account with no access beyond self-service.</summary>

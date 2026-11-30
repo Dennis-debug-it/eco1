@@ -57,7 +57,7 @@ public partial class SaasTests
         Assert.Equal(HttpStatusCode.NoContent, (await finance.PutAsJsonAsync(limits, new { maxUsers = 1, reason = "Single-seat agreement" }, PayrollApiFixture.Json)).StatusCode);
 
         async Task<HttpResponseMessage> AddUser(string email, string role) => await admin.PostAsJsonAsync($"{B}/auth/users",
-            new { email, displayName = "Some One", password = StrongPassword, roles = new[] { role } }, PayrollApiFixture.Json);
+            new { email, displayName = "Some One", password = role == Roles.Employee ? StrongPassword : null, roles = new[] { role } }, PayrollApiFixture.Json);
         var refused = await AddUser("hr@seat-limit.example", Roles.HrAdministrator);
         Assert.Equal(HttpStatusCode.PaymentRequired, refused.StatusCode);
         Assert.Equal("PLAN_LIMIT", await Code(refused));

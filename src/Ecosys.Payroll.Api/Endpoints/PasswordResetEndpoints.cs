@@ -169,6 +169,30 @@ public static class PasswordResetEndpoints
         return Link(config, token);
     }
 
+    /// <summary>
+    /// Opens (or re-opens) an account for its owner: a password nobody knows, replaced when they follow the returned
+    /// single-use link. Used wherever someone else creates the account, so no administrator ever learns its password.
+    /// </summary>
+    public static string Invite(User user, IConfiguration config, DateTimeOffset now)
+    {
+        user.PasswordHash = PasswordHasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        user.MustChangePassword = false; user.PasswordChangedAt = null;
+        return IssueLink(user, config, now, InvitationLifetime);
+    }
+
+    /// <summary>The owner hasn't yet signed in or chosen a password, so an invitation can be (re)sent.</summary>
+    public static bool AwaitingFirstSignIn(User user) => user.LastLoginAt is null && user.PasswordChangedAt is null;
+
+    /// <summary>An invitation went out under a minute ago: sending another would only flood the mailbox.</summary>
+    public static bool InvitedJustNow(User user, DateTimeOffset now) =>
+        user.PasswordResetExpiresAt is { } exp && exp > now.Add(InvitationLifetime - ResendInterval);
+
+    /// <summary>"Pending" while the owner's invitation link still works, "Expired" once it lapsed unused, otherwise null.</summary>
+    public static string? InvitationState(User user, DateTimeOffset now) => InvitationState(user.LastLoginAt, user.PasswordChangedAt, user.PasswordResetExpiresAt, now);
+
+    public static string? InvitationState(DateTimeOffset? lastLoginAt, DateTimeOffset? passwordChangedAt, DateTimeOffset? linkExpiresAt, DateTimeOffset now) =>
+        lastLoginAt is not null || passwordChangedAt is not null || linkExpiresAt is not { } exp ? null : exp > now ? "Pending" : "Expired";
+
     private static string Link(IConfiguration config, string token) =>
         $"{(config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example").TrimEnd('/')}/reset-password?token={token}";
 }

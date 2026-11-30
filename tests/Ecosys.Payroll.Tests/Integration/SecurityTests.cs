@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Infrastructure.Security;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
 namespace Ecosys.Payroll.Tests.Integration;
@@ -27,22 +29,30 @@ public class SecurityTests(PayrollApiFixture app)
         return c;
     }
 
-    private async Task<Guid> CreateUser(HttpClient admin, string email, string password, string role = "PayrollAdministrator") =>
-        (await admin.PostJson($"{B}/auth/users", new { email, displayName = "Wairimu Test", password, roles = new[] { role }, employeeId = (Guid?)null, legalEntityIds = Array.Empty<Guid>() }, HttpStatusCode.Created))["id"].Id();
+    /// <summary>An employee-only account gets the administrator's password; a staff account is invited and its owner chooses <paramref name="password"/>.</summary>
+    private async Task<Guid> CreateUser(HttpClient admin, string email, string password, string role = "PayrollAdministrator")
+    {
+        if (role == "Employee")
+            return (await admin.PostJson($"{B}/auth/users", new { email, displayName = "Wairimu Test", password, roles = new[] { role }, employeeId = (Guid?)null, legalEntityIds = Array.Empty<Guid>() }, HttpStatusCode.Created))["id"].Id();
+        var id = (await admin.PostJson($"{B}/auth/users", new { email, displayName = "Wairimu Test", roles = new[] { role }, employeeId = (Guid?)null, legalEntityIds = Array.Empty<Guid>() }, HttpStatusCode.Created))["id"].Id();
+        await app.AcceptInvitationAsync(id, password);
+        return id;
+    }
 
     [Fact]
     public async Task New_user_must_replace_the_admin_password_and_old_sessions_end()
     {
         var admin = await app.LoginAsync("admin@demo.ecosys");
-        var weak = await admin.PostAsJsonAsync($"{B}/auth/users", new { email = "weak@demo.ecosys", displayName = "Weak", password = "Nairobi2026!", roles = new[] { "Auditor" } });
+        var weak = await admin.PostAsJsonAsync($"{B}/auth/users", new { email = "weak@demo.ecosys", displayName = "Weak", password = "Nairobi2026!", roles = new[] { "Employee" } });
         Assert.Equal(HttpStatusCode.BadRequest, weak.StatusCode);
         Assert.Contains("too common", await weak.Content.ReadAsStringAsync());
 
-        await CreateUser(admin, "wairimu@demo.ecosys", "tusker-baobab-figtree");
+        // Only an employee-only account can be given a password by an administrator.
+        await CreateUser(admin, "wairimu@demo.ecosys", "tusker-baobab-figtree", "Employee");
         var (_, first) = await SignIn("wairimu@demo.ecosys", "tusker-baobab-figtree");
         var me = await With(first!).GetJson($"{B}/auth/me");
         Assert.True(me["mustChangePassword"]!.GetValue<bool>());
-        var blocked = await With(first!).GetAsync($"{B}/runs");
+        var blocked = await With(first!).GetAsync($"{B}/hr/me");
         Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
         Assert.Contains("PASSWORD_CHANGE_REQUIRED", await blocked.Content.ReadAsStringAsync());
 
@@ -50,11 +60,51 @@ public class SecurityTests(PayrollApiFixture app)
         var (_, other) = await SignIn("wairimu@demo.ecosys", "tusker-baobab-figtree");
         var changed = await With(first!).PostJson($"{B}/auth/password", new { currentPassword = "tusker-baobab-figtree", newPassword = "jacaranda flowers in october" });
         var fresh = changed["token"].Str();
-        Assert.Equal(HttpStatusCode.OK, (await With(fresh).GetAsync($"{B}/runs")).StatusCode);
+        Assert.DoesNotContain("PASSWORD_CHANGE_REQUIRED", await (await With(fresh).GetAsync($"{B}/hr/me")).Content.ReadAsStringAsync());
         // ...is signed out by the change.
         var revoked = await With(other!).GetAsync($"{B}/auth/me");
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
         Assert.Contains("SESSION_REVOKED", await revoked.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Staff_accounts_are_invited_by_email_and_an_expired_invitation_can_be_resent()
+    {
+        var admin = await app.LoginAsync("admin@demo.ecosys");
+        // No administrator chooses a staff account's password.
+        var withPassword = await admin.PostAsJsonAsync($"{B}/auth/users", new { email = "invitee@demo.ecosys", displayName = "Invitee", password = "tusker-baobab-figtree", roles = new[] { "Auditor" } });
+        Assert.Equal(HttpStatusCode.BadRequest, withPassword.StatusCode);
+
+        var made = await admin.PostJson($"{B}/auth/users", new { email = "invitee@demo.ecosys", displayName = "Invitee", roles = new[] { "Auditor" } }, HttpStatusCode.Created);
+        Assert.True(made["invited"]!.GetValue<bool>());
+        Assert.Null(made["password"]);
+        var id = made["id"].Id();
+        var mail = await app.WithDbAsync(null, db => db.NotificationMessages.Where(m => m.EntityId == id && m.Template == "auth.invitation").Select(m => m.Body).SingleAsync());
+        Assert.Contains("organisation code 'demo'", mail);
+        Assert.Contains("3 days", mail);
+        Assert.Equal("Pending", Row(await admin.GetJson($"{B}/auth/users"), id)["invitation"].Str());
+
+        // The invitation lapses unused: the list says so, the old link is dead, and a fresh one is sent.
+        var oldToken = await app.EmailedTokenAsync(id);
+        await app.WithDbAsync(null, async db => { var u = await db.Users.FirstAsync(x => x.Id == id); u.PasswordResetExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); return await db.SaveChangesAsync(); });
+        Assert.Equal("Expired", Row(await admin.GetJson($"{B}/auth/users"), id)["invitation"].Str());
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        Assert.Equal(HttpStatusCode.Forbidden, (await hr.PostAsync($"{B}/auth/users/{id}/invite", null)).StatusCode); // staff accounts are for tenant administrators
+        Assert.Equal("invitee@demo.ecosys", (await admin.PostJson($"{B}/auth/users/{id}/invite"))["emailedTo"].Str());
+        Assert.Equal((HttpStatusCode)429, (await admin.PostAsync($"{B}/auth/users/{id}/invite", null)).StatusCode); // not twice in a minute
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.CreateClient().PostAsJsonAsync($"{B}/auth/password/reset", new { token = oldToken, newPassword = "kestrel over the rift" })).StatusCode);
+        await app.AcceptInvitationAsync(id, "kestrel over the rift");
+
+        var (res, token) = await SignIn("invitee@demo.ecosys", "kestrel over the rift");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.False((await With(token!).GetJson($"{B}/auth/me"))["mustChangePassword"]!.GetValue<bool>());
+        Assert.Null(Row(await admin.GetJson($"{B}/auth/users"), id)["invitation"]);
+        // Once they've signed in, it's a password reset, not an invitation.
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsync($"{B}/auth/users/{id}/invite", null)).StatusCode);
+        var audit = await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.EntityId == id).Select(a => a.Action).ToListAsync());
+        Assert.Contains("user.invitation.resent", audit);
+
+        static JsonNode Row(JsonNode list, Guid id) => list.AsArray().First(u => u!["id"].Id() == id)!;
     }
 
     [Fact]

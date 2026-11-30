@@ -346,6 +346,8 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
         sub.Status = SubscriptionStatus.Trialing; sub.TrialEndsOn = until;
         sub.SuspendedAt = null; sub.SuspensionReason = null; sub.CancelledAt = null; sub.CancellationReason = null; sub.CancelAtPeriodEnd = false;
         Audit(tenantId, "billing.trial.extended", sub.Id, new { before, until, from = status.ToString() });
+        // The customer hears about it: otherwise a read-only account reopens, or the ending reminder is contradicted, unexplained.
+        await NotifyAsync(sub, "billing.trial.extended", new Dictionary<string, string?> { ["trial_end"] = until.ToString("d MMMM yyyy"), ["link"] = $"{PortalUrl}/billing" }, ct);
         await db.SaveChangesAsync(ct);
         return sub;
     }

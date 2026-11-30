@@ -127,6 +127,21 @@ public class PayrollApiFixture : WebApplicationFactory<Program>, IAsyncLifetime
         });
     }
 
+    /// <summary>The token in the latest email of <paramref name="template"/> sent about the user (an invitation or reset link).</summary>
+    public async Task<string> EmailedTokenAsync(Guid userId, string template = "auth.invitation")
+    {
+        var body = await WithDbAsync(null, db => db.NotificationMessages.Where(m => m.EntityId == userId && m.Template == template)
+            .OrderByDescending(m => m.CreatedAt).Select(m => m.Body).FirstAsync());
+        return System.Text.RegularExpressions.Regex.Match(body, @"reset-password\?token=([A-Za-z0-9_-]+)").Groups[1].Value;
+    }
+
+    /// <summary>Follows the emailed invitation, as the new account's owner, choosing <paramref name="password"/>.</summary>
+    public async Task AcceptInvitationAsync(Guid userId, string password, string template = "auth.invitation")
+    {
+        var res = await CreateClient().PostAsJsonAsync("/api/payroll/auth/password/reset", new { token = await EmailedTokenAsync(userId, template), newPassword = password });
+        if (!res.IsSuccessStatusCode) throw new InvalidOperationException($"Accepting the invitation failed: {(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}");
+    }
+
     public async Task<HttpClient> LoginAsync(string email, string tenant = "demo", string? code = null)
     {
         var client = CreateClient();
