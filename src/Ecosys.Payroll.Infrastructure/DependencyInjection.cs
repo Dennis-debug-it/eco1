@@ -104,6 +104,10 @@ public static class DependencyInjection
         services.AddHttpClient<Services.Saas.IMpesaClient, Services.Saas.DarajaClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddScoped<Services.Saas.MpesaService>();
         services.AddScoped<Services.Saas.CrmMailer>();
+        var captcha = Security.CaptchaOptions.From(config);
+        services.AddSingleton(captcha);
+        if (captcha.Enabled) services.AddHttpClient<Security.ICaptchaVerifier, Security.TurnstileVerifier>(c => c.Timeout = TimeSpan.FromSeconds(10));
+        else services.AddSingleton<Security.ICaptchaVerifier, Security.NoCaptcha>();
         services.AddSingleton<EmailTemplateService>();
         services.AddScoped<Services.Saas.PlatformDocumentService>();
         if (config.GetValue("Usage:Enabled", true)) services.AddHostedService<Services.Saas.UsageJob>();

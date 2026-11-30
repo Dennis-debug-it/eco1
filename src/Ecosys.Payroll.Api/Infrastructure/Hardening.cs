@@ -8,8 +8,11 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
     // The app loads nothing from other origins. Inline styles are allowed because React style attributes need them.
     private const string Csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
         "font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+    /// <summary>With the sign-up bot check on: Cloudflare Turnstile's script and its challenge frame, nothing else.</summary>
+    private const string CspWithTurnstile = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+        "font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-    public Task InvokeAsync(HttpContext http)
+    public Task InvokeAsync(HttpContext http, Ecosys.Payroll.Infrastructure.Security.CaptchaOptions captcha)
     {
         var h = http.Response.Headers;
         h.XContentTypeOptions = "nosniff";
@@ -17,7 +20,7 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
         h["Referrer-Policy"] = "no-referrer";
         h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()";
         h["Cross-Origin-Opener-Policy"] = "same-origin";
-        h.ContentSecurityPolicy = Csp;
+        h.ContentSecurityPolicy = captcha.Enabled ? CspWithTurnstile : Csp;
         // Payroll responses must not sit in shared or browser caches.
         if (http.Request.Path.StartsWithSegments("/api")) h.CacheControl = "no-store";
         return next(http);

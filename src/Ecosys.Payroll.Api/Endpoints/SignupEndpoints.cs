@@ -15,7 +15,7 @@ namespace Ecosys.Payroll.Api.Endpoints;
 
 public sealed record SignupRequest(
     string OrganisationName, string? Slug, string? LegalEntityName, string KraPin, string AdminName, string AdminEmail, string Password,
-    string? Phone, string? PlanCode, bool AcceptTerms, int? PayDay = null);
+    string? Phone, string? PlanCode, bool AcceptTerms, int? PayDay = null, string? CaptchaToken = null);
 public sealed record VerifyEmailRequest(string Token);
 public sealed record ResendVerificationRequest(string Organisation, string Email);
 
@@ -29,7 +29,7 @@ public static partial class SignupEndpoints
     {
         var g = api.MapGroup("/signup").AllowAnonymous();
 
-        g.MapGet("/options", async (SaasOptions options, PayrollDbContext db, CancellationToken ct) =>
+        g.MapGet("/options", async (SaasOptions options, CaptchaOptions captcha, PayrollDbContext db, CancellationToken ct) =>
         {
             if (!Open(options)) return Results.Ok(new { enabled = false });
             var plans = await db.Plans.Where(p => p.IsActive && p.IsPublic).OrderBy(p => p.SortOrder).ToListAsync(ct);
@@ -37,6 +37,8 @@ public static partial class SignupEndpoints
             {
                 enabled = true, trialDays = options.TrialDays, defaultPlan = options.DefaultPlan, vatRate = options.VatRate,
                 requireEmailVerification = options.RequireEmailVerification, plans = plans.Select(BillingEndpoints.PlanView),
+                // The bot check the form must show: provider and public site key only.
+                captcha = captcha.Enabled ? new { provider = captcha.Provider, siteKey = captcha.SiteKey } : null,
             });
         });
 
@@ -50,9 +52,11 @@ public static partial class SignupEndpoints
         });
 
         g.MapPost("", async (SignupRequest req, SaasOptions options, PayrollDbContext db, TenantProvisioner provisioner, BillingService billing, NotificationService notify,
-            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, CancellationToken ct) =>
+            IConfiguration config, IWebHostEnvironment env, ILoggerFactory logs, ICaptchaVerifier captcha, HttpContext http, CancellationToken ct) =>
         {
             if (!Open(options)) return Results.NotFound();
+            // Before anything else: a bot gets no further than this, and learns nothing about which names or codes exist.
+            await EnsureHumanAsync(captcha, req.CaptchaToken, http, ct);
             if (!req.AcceptTerms) throw new DomainException("Accept the terms of service and the data processing agreement to continue.", "VALIDATION");
             var slug = string.IsNullOrWhiteSpace(req.Slug) ? Suggest(req.OrganisationName ?? "") : req.Slug.Trim().ToLowerInvariant();
             if (options.ReservedSlugs.Contains(slug)) throw new DomainException($"The sign-in code '{slug}' is reserved. Choose another.", "VALIDATION");
@@ -110,6 +114,7 @@ public static partial class SignupEndpoints
         }).RequireRateLimiting(SignupRateLimit);
 
         // Always 204, so it cannot be used to find out who has an account.
+        // No bot check here: it only re-sends to an account already awaiting confirmation (never a new address), and is rate-limited.
         g.MapPost("/resend", async (ResendVerificationRequest req, SaasOptions options, PayrollDbContext db, NotificationService notify, IConfiguration config, CancellationToken ct) =>
         {
             if (!options.Enabled) return Results.NotFound();
@@ -128,6 +133,12 @@ public static partial class SignupEndpoints
     }
 
     private static bool Open(SaasOptions o) => o.Enabled && o.SignupEnabled;
+
+    private static async Task EnsureHumanAsync(ICaptchaVerifier captcha, string? token, HttpContext http, CancellationToken ct)
+    {
+        if (!await captcha.VerifyAsync(token, http.Connection.RemoteIpAddress?.ToString(), ct))
+            throw new DomainException("Please complete the check that you're not a robot, then try again.", "CAPTCHA_FAILED");
+    }
 
     private static string IssueToken(User user)
     {

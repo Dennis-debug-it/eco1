@@ -11,7 +11,7 @@ type Editable = {
 type SettingsView = {
   saasEnabled: boolean; stored: (Editable & { updatedAt?: string }) | null; defaults: Required<Editable>
   maintenance: { on: boolean; message?: string; since?: string }
-  fixedSettings: { vatRate: number; authMode: string; notificationsEnabled: boolean; notificationProvider: string; webhooksEnabled: boolean; portalUrl?: string }
+  fixedSettings: { vatRate: number; authMode: string; notificationsEnabled: boolean; notificationProvider: string; webhooksEnabled: boolean; portalUrl?: string; signupBotCheck?: string | null }
   jurisdictions: { code: string; name: string; currency: string }[]
   channels: { channel: string; sent24h: number; failed24h: number; pending: number }[]
 }
@@ -36,6 +36,7 @@ export default function ConfigurationPage() {
               <dt>VAT on invoices</dt><dd>{(q.data.fixedSettings.vatRate * 100).toFixed(0)}% by default; dated changes under Reference data</dd>
               <dt>Sign-in</dt><dd>{q.data.fixedSettings.authMode === 'Ecosys' ? 'Shared Ecosys identity service' : 'Built-in passwords and authenticator apps'}</dd>
               <dt>Customer portal</dt><dd className="mono small">{q.data.fixedSettings.portalUrl ?? '—'}</dd>
+              <dt>Bot check on sign-up</dt><dd>{q.data.fixedSettings.signupBotCheck ? `On (Cloudflare ${q.data.fixedSettings.signupBotCheck})` : <span style={{ color: 'var(--danger)' }}>None: set Captcha:Provider, SiteKey and SecretKey before advertising sign-up</span>}</dd>
               <dt>Webhooks</dt><dd>{q.data.fixedSettings.webhooksEnabled ? 'Sending' : 'Switched off'}</dd>
               <dt>Payroll countries</dt><dd>{q.data.jurisdictions.map(j => `${j.name} (${j.currency})`).join(', ')}</dd>
             </dl>

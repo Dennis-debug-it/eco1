@@ -68,6 +68,7 @@ dotnet ef migrations add <Name> -p src/Ecosys.Payroll.Infrastructure -s src/Ecos
   - Read features and limits from `Entitlements`, never from the plan: they include the operator's per-organisation overrides (`TenantFeatureOverride`, `Subscription.Max*Override`).
   - Staff accounts (users with any role besides Employee) count against `MaxUsers`; call `EnsureCanAddUsersAsync` wherever an account becomes one. Self-service accounts never count.
   - Read-only accounts must keep reads and exports working. Only `/auth` and `/billing` accept writes.
+  - Self sign-up (`/signup`, `SignupEndpoints`) is rate-limited (`Saas:SignupAttemptsPerHour`) and, with `Captcha:Provider=Turnstile` plus `Captcha:SiteKey`/`Captcha:SecretKey`, needs a Cloudflare Turnstile token checked by `ICaptchaVerifier` before anything else runs. The check fails closed. The secret key stays in the server configuration, never the database or console; the CSP allows `challenges.cloudflare.com` only while the check is on.
   - Cross-tenant billing work belongs in `BillingService` (each public method holds a `SuppressTenantIsolation` scope). Write its audit rows to the customer's tenant.
   - Call `EntitlementCache.Invalidate` after changing a subscription in a request.
   - The operator console (`/api/platform`) never returns employee or payroll data.

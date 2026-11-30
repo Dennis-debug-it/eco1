@@ -21,7 +21,7 @@ public static partial class PlatformEndpoints
 {
     private static void MapSettings(this RouteGroupBuilder g)
     {
-        g.MapGet("/settings", async (PlatformSettingsService settings, PayrollDbContext db, IConfiguration config, CancellationToken ct) =>
+        g.MapGet("/settings", async (PlatformSettingsService settings, PayrollDbContext db, IConfiguration config, CaptchaOptions captcha, CancellationToken ct) =>
         {
             var row = await db.PlatformSettings.AsNoTracking().FirstOrDefaultAsync(s => s.Id == PlatformSettings.SingletonId, ct);
             var b = settings.Baseline;
@@ -45,6 +45,7 @@ public static partial class PlatformEndpoints
                     vatRate = b.VatRate, authMode = config["Auth:Mode"] ?? "Local",
                     notificationsEnabled = config.GetValue("Notifications:Enabled", true), notificationProvider = config["Notifications:Provider"] ?? "Log (development)",
                     webhooksEnabled = config.GetValue("Integrations:WebhooksEnabled", true), portalUrl = config["Payroll:PortalUrl"],
+                    signupBotCheck = captcha.Enabled ? captcha.Provider : null,
                 },
                 jurisdictions = SupportedJurisdictions.All,
                 channels = Enum.GetValues<NotificationChannel>().Select(c => new

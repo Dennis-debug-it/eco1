@@ -54,6 +54,10 @@ services:
       Saas__SellerTaxPin: ${SAAS_SELLER_TAX_PIN:-}
       Saas__SellerAddress: ${SAAS_SELLER_ADDRESS:-}
       Saas__SupportEmail: ${SAAS_SUPPORT_EMAIL:-}
+      # Bot check on self sign-up (Cloudflare Turnstile). Leave empty for none.
+      Captcha__Provider: ${CAPTCHA_PROVIDER:-}
+      Captcha__SiteKey: ${CAPTCHA_SITE_KEY:-}
+      Captcha__SecretKey: ${CAPTCHA_SECRET_KEY:-}
       Saas__PaymentInstructions: ${SAAS_PAYMENT_INSTRUCTIONS:-}
       # M-Pesa (Safaricom Daraja): Paybill reports and payment prompts for subscription invoices.
       Mpesa__Enabled: ${MPESA_ENABLED:-false}

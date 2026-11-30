@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
 import { limitsLine, priceLine, type PlanView } from '../lib/billing'
 import { ErrorBox, Field, Loading, PasswordInput } from '../components/ui'
+import { Turnstile, type TurnstileHandle } from '../components/Turnstile'
 
-type Options = { enabled: boolean; trialDays?: number; defaultPlan?: string; vatRate?: number; requireEmailVerification?: boolean; plans?: PlanView[] }
+type Options = { enabled: boolean; trialDays?: number; defaultPlan?: string; vatRate?: number; requireEmailVerification?: boolean; plans?: PlanView[]; captcha?: { provider: string; siteKey: string } | null }
 type Created = { slug: string; email: string; verificationRequired: boolean; trialEndsOn: string }
 
 export default function SignupPage() {
@@ -15,6 +16,8 @@ export default function SignupPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [done, setDone] = useState<Created | null>(null)
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null)
+  const captcha = useRef<TurnstileHandle>(null)
 
   useEffect(() => {
     api.get<Options>('/api/payroll/signup/options').then(o => { setOpts(o); setF(x => ({ ...x, planCode: x.planCode || o.defaultPlan || o.plans?.[0]?.code || '' })) }).catch(e => setErr(e))
@@ -38,10 +41,10 @@ export default function SignupPage() {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null)
     try {
-      const res = await api.post<Created>('/api/payroll/signup', { ...f, phone: f.phone || undefined, slug: f.slug || undefined })
+      const res = await api.post<Created>('/api/payroll/signup', { ...f, phone: f.phone || undefined, slug: f.slug || undefined, captchaToken: captchaToken ?? undefined })
       try { localStorage.setItem('ecosys.org', res.slug) } catch { /* private mode */ }
       setDone(res)
-    } catch (ex) { setErr(ex) } finally { setBusy(false) }
+    } catch (ex) { setErr(ex); captcha.current?.reset() /* a token works once */ } finally { setBusy(false) }
   }
 
   if (!opts && !err) return <Loading what="Loading" />
@@ -96,7 +99,8 @@ export default function SignupPage() {
           <input type="checkbox" checked={f.acceptTerms} onChange={e => setF({ ...f, acceptTerms: e.target.checked })} required style={{ marginTop: 2 }} />
           <span>I accept the terms of service and the data processing agreement, and I am authorised to act for this organisation. Employee personal data is processed under the Data Protection Act 2019.</span>
         </label>
-        <button className="btn primary" type="submit" disabled={busy || (slugState?.slug === f.slug && !slugState.available)} style={{ width: '100%', justifyContent: 'center' }}>{busy ? 'Creating your account…' : 'Start free trial'}</button>
+        {opts?.captcha?.provider === 'Turnstile' && <Turnstile ref={captcha} siteKey={opts.captcha.siteKey} onToken={setCaptchaToken} />}
+        <button className="btn primary" type="submit" disabled={busy || (slugState?.slug === f.slug && !slugState.available) || (!!opts?.captcha && !captchaToken)} style={{ width: '100%', justifyContent: 'center' }}>{busy ? 'Creating your account…' : 'Start free trial'}</button>
         <p className="small" style={{ marginTop: 12, textAlign: 'center' }}>Already have an account? <Link to="/">Sign in</Link></p>
       </form>
     </div>
