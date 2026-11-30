@@ -51,6 +51,10 @@ import HelpSupportPage from './pages/HelpSupport'
 import DataManagementPage from './pages/operator/DataManagement'
 import EmailDeliveryPage from './pages/operator/EmailDelivery'
 import EmailSettingsPage from './pages/EmailSettings'
+import PlatformExpensesPage from './pages/operator/Expenses'
+import ProfitLossPage from './pages/operator/ProfitLoss'
+import DocumentDesignerPage from './pages/operator/DocumentDesigner'
+import LettersPage from './pages/operator/Letters'
 import LeadsPage from './pages/operator/Leads'
 import LeadDetailPage from './pages/operator/LeadDetail'
 import QuotationsPage from './pages/operator/Quotations'
@@ -114,12 +118,17 @@ export default function App() {
     { id: 'customers', label: 'Customers', icon: 'building', items: [
       { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead) },
       { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead) },
-      { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead) },
       { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead) },
+    ] },
+    { id: 'finance', label: 'Finance', icon: 'receipt', items: [
+      { to: '/operator/subscriptions', label: 'Plans, subscriptions & invoices', show: can(PP.BillingRead) },
+      { to: '/operator/finance/expenses', label: 'Expenses', show: can(PP.BillingRead) },
+      { to: '/operator/finance/pnl', label: 'Profit & loss', show: can(PP.BillingRead) },
     ] },
     { id: 'sales', label: 'Sales', icon: 'handshake', items: [
       { to: '/operator/crm/leads', label: 'Leads & pipeline', show: can(PP.CrmManage) },
       { to: '/operator/crm/quotations', label: 'Quotations', show: can(PP.QuotesManage) },
+      { to: '/operator/letters', label: 'Letters', show: can(PP.CrmManage) },
     ] },
     { id: 'support', label: 'Support', icon: 'lifebuoy', items: [
       { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage) },
@@ -133,6 +142,7 @@ export default function App() {
     { id: 'settings', label: 'Settings', icon: 'settings', items: [
       { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage) },
       { to: '/operator/email', label: 'Email delivery', show: can(PP.ConfigManage) },
+      { to: '/operator/documents', label: 'Document designer', show: can(PP.ConfigManage) },
       { to: '/operator/rollouts', label: 'Feature rollouts', show: can(PP.ConfigManage) },
       { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage) },
       { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage) },
@@ -230,6 +240,10 @@ export default function App() {
           <Route path="/help" element={<HelpSupportPage />} />
           <Route path="/operator/data" element={<DataManagementPage />} />
           <Route path="/operator/email" element={<EmailDeliveryPage />} />
+          <Route path="/operator/finance/expenses" element={<PlatformExpensesPage />} />
+          <Route path="/operator/finance/pnl" element={<ProfitLossPage />} />
+          <Route path="/operator/documents" element={<DocumentDesignerPage />} />
+          <Route path="/operator/letters" element={<LettersPage />} />
           <Route path="/operator/rollouts" element={<RolloutsPage />} />
           <Route path="/operator/crm/leads" element={<LeadsPage />} />
           <Route path="/operator/crm/leads/:id" element={<LeadDetailPage />} />

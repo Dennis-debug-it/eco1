@@ -226,11 +226,11 @@ public static partial class PlatformEndpoints
             return Results.Ok(new { inv.Id, inv.Number, inv.Status });
         }).Need(PlatformPermissions.BillingManage);
 
-        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, PayrollDbContext db, SaasOptions options, CancellationToken ct) =>
+        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, PayrollDbContext db, SaasOptions options, PlatformDocumentService docs, CancellationToken ct) =>
         {
             var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), id);
             var name = await db.Tenants.Where(t => t.Id == inv.TenantId).Select(t => t.Name).FirstAsync(ct);
-            return Results.File(InvoiceRenderer.Render(inv, name, options), "application/pdf", $"{inv.Number}.pdf");
+            return Results.File(InvoiceRenderer.Render(inv, name, options, await docs.LookAsync(DocumentTemplateDefaults.Invoice, ct)), "application/pdf", $"{inv.Number}.pdf");
         }).Need(PlatformPermissions.BillingRead);
 
         // Runs the billing cycle now (it also runs every few hours in the background).
@@ -273,6 +273,8 @@ public static partial class PlatformEndpoints
         g.MapSettings();
         g.MapEmailDelivery();
         g.MapCrm();
+        g.MapFinance();
+        g.MapDocuments();
         g.MapSecurity();
         g.MapMonitoring();
         g.MapReferenceData();

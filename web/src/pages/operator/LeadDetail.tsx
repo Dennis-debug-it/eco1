@@ -5,6 +5,7 @@ import { api, fmt } from '../../lib/api'
 import { PP, useAuth } from '../../lib/auth'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead } from '../../components/ui'
 import { usePlans, type TenantRow } from './shared'
+import { LetterEditor, NewLetter, type Letter } from './Letters'
 import { isDue, LeadEditor, QuotationEditor, quoteNo, sourceLabel, stageLabel, Stages, type Lead, type Quotation, type Stage } from './crm'
 
 type Detail = {
@@ -29,6 +30,9 @@ export default function LeadDetailPage() {
   const [moving, setMoving] = useState<Stage | null>(null)
   const [quoting, setQuoting] = useState(false)
   const [openQuote, setOpenQuote] = useState<string | null>(null)
+  const [writing, setWriting] = useState(false)
+  const [openLetter, setOpenLetter] = useState<string | null>(null)
+  const letters = useQuery({ queryKey: ['letters', id], queryFn: () => api.get<Letter[]>(`/api/platform/documents/letters?leadId=${id}`) })
   const remove = useMutation({ mutationFn: () => api.del(`/api/platform/crm/leads/${id}`), onSuccess: () => { refresh(); navigate('/operator/crm/leads') } })
   if (q.isLoading) return <Loading />
   if (!q.data) return <ErrorBox error={q.error} />
@@ -38,6 +42,7 @@ export default function LeadDetailPage() {
     <>
       <PageHead title={lead.company} sub={<><Link to="/operator/crm/leads">Leads</Link> · {sourceLabel(lead.source)} · added {fmt.date(lead.createdAt)}</>}>
         <button className="btn" onClick={() => setEditing(true)}>Edit</button>
+        <button className="btn" onClick={() => setWriting(true)}>Write a letter</button>
         {quotes && open && <button className="btn primary" onClick={() => setQuoting(true)}>New quotation</button>}
       </PageHead>
       <ErrorBox error={remove.error} />
@@ -90,6 +95,10 @@ export default function LeadDetailPage() {
 
         <div>
           <LogActivity lead={lead} onDone={refresh} />
+          {!!letters.data?.length && <div className="card">
+            <h3>Letters</h3>
+            <ul className="plain-list">{letters.data.map(l => <li key={l.id}><a href="#" onClick={e => { e.preventDefault(); setOpenLetter(l.id) }}>{l.title}</a> <span className="small muted">{l.number} · {l.status === 'Sent' ? `sent ${fmt.date(l.sentAt)}` : 'draft'}</span></li>)}</ul>
+          </div>}
           <div className="card">
             <h3>Timeline</h3>
             {!activities.length ? <Empty>Nothing recorded yet.</Empty> : <ol className="timeline">
@@ -109,6 +118,8 @@ export default function LeadDetailPage() {
       {editing && <LeadEditor lead={lead} money={money} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); refresh() }} />}
       {moving && <MoveStage lead={lead} to={moving} onClose={() => setMoving(null)} onDone={() => { setMoving(null); refresh() }} />}
       {quoting && <NewQuotation lead={lead} onClose={() => setQuoting(false)} onCreated={qid => { setQuoting(false); refresh(); setOpenQuote(qid) }} />}
+      {writing && <NewLetter leadId={lead.id} onClose={() => setWriting(false)} onCreated={lid => { setWriting(false); letters.refetch(); setOpenLetter(lid) }} />}
+      {openLetter && <LetterEditor id={openLetter} onClose={() => setOpenLetter(null)} onChanged={() => { letters.refetch(); refresh() }} />}
       {openQuote && <QuotationPanel id={openQuote} onClose={() => setOpenQuote(null)} onChanged={refresh} onOpen={setOpenQuote} />}
     </>
   )
@@ -183,7 +194,7 @@ function MoveStage({ lead, to, onClose, onDone }: { lead: Lead; to: Stage; onClo
         {to === 'Won' && mode === 'open' && <>
           <div className="form-grid">
             <Field label="Organisation name"><input required {...t('organisationName')} /></Field>
-            <Field label="Organisation code (for signing in)"><input required pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" value={o.slug} onChange={e => setO({ ...o, slug: e.target.value.toLowerCase() })} /></Field>
+            <Field label="Organisation code (for signing in)"><input required pattern="[a-z0-9][a-z0-9\-]{1,38}[a-z0-9]" value={o.slug} onChange={e => setO({ ...o, slug: e.target.value.toLowerCase() })} /></Field>
             <Field label="Employer KRA PIN"><input required placeholder="P051234567A" value={o.kraPin} onChange={e => setO({ ...o, kraPin: e.target.value.toUpperCase() })} /></Field>
             <Field label="Plan">
               <select {...t('planCode')}><option value="">None (operator-managed, not billed)</option>{plans.data?.filter(p => p.plan.isActive).map(p => <option key={p.plan.code} value={p.plan.code}>{p.plan.name}</option>)}</select>

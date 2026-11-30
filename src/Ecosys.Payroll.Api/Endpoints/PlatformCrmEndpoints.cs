@@ -259,11 +259,12 @@ public static partial class PlatformEndpoints
             return Results.Ok(QuotationView(q, lead.Company, BusinessClock.Today()));
         }).Need(PlatformPermissions.QuotesManage);
 
-        crm.MapGet("/quotations/{id:guid}/pdf", async (Guid id, PayrollDbContext db, SaasOptions options, CancellationToken ct) =>
+        crm.MapGet("/quotations/{id:guid}/pdf", async (Guid id, ITenantContext ctx, PayrollDbContext db, PlatformDocumentService docs, CancellationToken ct) =>
         {
             var q = await db.Quotations.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Quotation", id);
             var lead = await db.Leads.IgnoreQueryFilters().FirstAsync(l => l.Id == q.LeadId, ct);
-            return Results.File(QuotationRenderer.Render(q, lead, options), "application/pdf", $"{q.Number}{(q.Revision > 0 ? $"-rev{q.Revision}" : "")}.pdf");
+            var look = await docs.LookAsync(DocumentTemplateDefaults.Quotation, ct);
+            return Results.File(QuotationRenderer.Render(q, lead, look, docs.QuotationValues(q, lead, q.SentBy ?? ctx.UserName)), "application/pdf", $"{q.Number}{(q.Revision > 0 ? $"-rev{q.Revision}" : "")}.pdf");
         }).Need(PlatformPermissions.QuotesManage);
 
         crm.MapPost("/leads/{id:guid}/quotations", async (Guid id, NewQuotationBody b, ITenantContext ctx, PayrollDbContext db, PlatformSettingsService settings, CancellationToken ct) =>
@@ -321,7 +322,7 @@ public static partial class PlatformEndpoints
             return Results.Ok(QuotationView(q, company, today));
         }).Need(PlatformPermissions.QuotesManage);
 
-        crm.MapPost("/quotations/{id:guid}/send", async (Guid id, SendQuotationBody b, ITenantContext ctx, PayrollDbContext db, CrmMailer mailer, SaasOptions options, PlatformSettingsService settings, CancellationToken ct) =>
+        crm.MapPost("/quotations/{id:guid}/send", async (Guid id, SendQuotationBody b, ITenantContext ctx, PayrollDbContext db, CrmMailer mailer, PlatformDocumentService docs, PlatformSettingsService settings, CancellationToken ct) =>
         {
             var q = await db.Quotations.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Quotation", id);
             q.EnsureDraft();
@@ -333,7 +334,7 @@ public static partial class PlatformEndpoints
             // Prices as of sending: the VAT rate in force today, the issue date today.
             q.IssuedOn = today;
             QuotationCalculator.Price(q, settings.VatRateOn(today));
-            mailer.SendQuotation(q, lead, options, ctx.RequireTenant(), b.Message);
+            mailer.SendQuotation(q, lead, await docs.LookAsync(DocumentTemplateDefaults.Quotation, ct), docs.QuotationValues(q, lead, ctx.UserName), ctx.RequireTenant(), b.Message);
             q.Status = QuotationStatus.Sent; q.SentAt = DateTimeOffset.UtcNow; q.SentBy = ctx.UserName;
             q.CustomerEmail ??= lead.Email;
             if (q.RevisesId is { } previous && await db.Quotations.FirstOrDefaultAsync(x => x.Id == previous, ct) is { Status: QuotationStatus.Sent } old)

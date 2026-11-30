@@ -55,22 +55,34 @@ public static class QuotationCalculator
 /// <summary>Builds and sends quotations and emails to leads, through the outbox, as the platform organisation.</summary>
 public sealed class CrmMailer(NotificationService notifications)
 {
-    /// <summary>Queues the quotation to its customer with the PDF attached. The caller saves.</summary>
-    public void SendQuotation(Quotation q, Lead lead, SaasOptions seller, Guid platformTenantId, string? message)
+    /// <summary>
+    /// Queues the quotation to its customer with the PDF attached, worded by the quotation template (a message typed
+    /// when sending replaces the template's email text). The caller saves.
+    /// </summary>
+    public void SendQuotation(Quotation q, Lead lead, DocumentLook look, IReadOnlyDictionary<string, string?> merge, Guid platformTenantId, string? message)
     {
         var to = q.CustomerEmail ?? lead.Email ?? throw new Domain.Common.DomainException("Add the contact's email address to send the quotation.", "VALIDATION");
-        var pdf = QuotationRenderer.Render(q, lead, seller);
-        var greeting = string.IsNullOrWhiteSpace(q.CustomerName ?? lead.ContactName) ? "Hello" : $"Hello {(q.CustomerName ?? lead.ContactName)!.Split(' ')[0]}";
-        var body = $"{greeting},\n\n"
-                   + (string.IsNullOrWhiteSpace(message) ? $"Thank you for your interest in Ecosys Payroll. Please find attached our quotation {q.Number} for {lead.Company}." : message.Trim())
-                   + $"\n\nThe quotation is valid until {q.ValidUntil:d MMMM yyyy}. Reply to this email with any questions, or to go ahead.\n\n{seller.SellerName}"
-                   + (string.IsNullOrWhiteSpace(seller.SupportEmail) ? "" : $"\n{seller.SupportEmail}");
-        var m = notifications.Enqueue(NotificationChannel.Email, to, q.CustomerName ?? lead.ContactName, "platform.crm.quotation",
-            $"Quotation {q.Number} from {seller.SellerName}", body, nameof(Quotation), q.Id, platformTenantId)!;
-        m.AttachmentName = $"{q.Number}.pdf";
-        m.AttachmentContentType = "application/pdf";
-        m.AttachmentContent = Convert.ToBase64String(pdf);
-        m.AttachmentIsBase64 = true;
+        var pdf = QuotationRenderer.Render(q, lead, look, merge);
+        var t = look.Template;
+        var subject = DocumentMerge.Apply(t.EmailSubject ?? "Quotation {number} from {seller}", merge);
+        var body = string.IsNullOrWhiteSpace(message)
+            ? DocumentMerge.Apply(t.EmailBody ?? "Hello {contact_first_name},\n\nPlease find attached our quotation {number} for {company}, valid until {valid_until}.\n\n{seller}", merge)
+            : $"Hello {merge["contact_first_name"]},\n\n{message.Trim()}\n\nThe quotation is attached and valid until {merge["valid_until"]}.\n\n{merge["sender"]}\n{merge["seller"]}";
+        Attach(notifications.Enqueue(NotificationChannel.Email, to, q.CustomerName ?? lead.ContactName, "platform.crm.quotation", subject, body, nameof(Quotation), q.Id, platformTenantId)!,
+            $"{q.Number}{(q.Revision > 0 ? $"-rev{q.Revision}" : "")}.pdf", pdf);
+    }
+
+    /// <summary>Queues a letter to its recipient with the PDF attached. The caller saves.</summary>
+    public void SendLetter(CompanyLetter l, DocumentLook look, Guid platformTenantId)
+    {
+        if (string.IsNullOrWhiteSpace(l.RecipientEmail)) throw new Domain.Common.DomainException("Add the recipient's email address to send the letter.", "VALIDATION");
+        Attach(notifications.Enqueue(NotificationChannel.Email, l.RecipientEmail, l.RecipientName, "platform.document.letter", l.EmailSubject ?? l.Title,
+            l.EmailBody ?? $"Please find attached our letter {l.Number}.", nameof(CompanyLetter), l.Id, platformTenantId)!, $"{l.Number}.pdf", LetterRenderer.Render(l, look));
+    }
+
+    private static void Attach(NotificationMessage m, string name, byte[] pdf)
+    {
+        m.AttachmentName = name; m.AttachmentContentType = "application/pdf"; m.AttachmentContent = Convert.ToBase64String(pdf); m.AttachmentIsBase64 = true;
     }
 
     /// <summary>Queues an email to the lead's contact. The caller saves.</summary>

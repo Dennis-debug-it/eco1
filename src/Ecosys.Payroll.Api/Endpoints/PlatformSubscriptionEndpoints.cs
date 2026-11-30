@@ -1,5 +1,6 @@
 using Ecosys.Payroll.Api.Infrastructure;
 using Ecosys.Payroll.Domain.Billing;
+using Ecosys.Payroll.Domain.Organisation;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Infrastructure.Documents;
@@ -40,23 +41,23 @@ public static partial class PlatformEndpoints
         g.MapPut("/tenants/{id:guid}/grace", async (Guid id, GraceBody b, BillingService billing, EntitlementCache cache, CancellationToken ct) =>
             Done(cache, id, await billing.SetGraceDaysAsync(id, b.Days, b.Reason, ct))).Need(PlatformPermissions.BillingManage);
 
-        g.MapGet("/payments/{id:guid}/receipt", async (Guid id, PayrollDbContext db, SaasOptions options, CancellationToken ct) =>
+        g.MapGet("/payments/{id:guid}/receipt", async (Guid id, PayrollDbContext db, SaasOptions options, PlatformDocumentService docs, CancellationToken ct) =>
         {
             var p = await db.SubscriptionPayments.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionPayment), id);
             var inv = await db.SubscriptionInvoices.FirstAsync(i => i.Id == p.InvoiceId, ct);
             var name = await db.Tenants.Where(t => t.Id == p.TenantId).Select(t => t.Name).FirstAsync(ct);
-            return Results.File(ReceiptRenderer.Render(p, inv, name, options), "application/pdf", $"{ReceiptRenderer.Number(p)}.pdf");
+            return Results.File(ReceiptRenderer.Render(p, inv, name, options, await docs.LookAsync(DocumentTemplateDefaults.Receipt, ct)), "application/pdf", $"{ReceiptRenderer.Number(p)}.pdf");
         }).Need(PlatformPermissions.BillingRead);
     }
 
     /// <summary>The customer's own copy, from their Billing page. Tenant filters keep it to their own payments.</summary>
     public static void MapCustomerReceipts(this RouteGroupBuilder billing) =>
-        billing.MapGet("/payments/{id:guid}/receipt", async (Guid id, ITenantContext ctx, PayrollDbContext db, SaasOptions options, CancellationToken ct) =>
+        billing.MapGet("/payments/{id:guid}/receipt", async (Guid id, ITenantContext ctx, PayrollDbContext db, SaasOptions options, PlatformDocumentService docs, CancellationToken ct) =>
         {
             ctx.Require(Permissions.BillingManage);
             var p = await db.SubscriptionPayments.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionPayment), id);
             var inv = await db.SubscriptionInvoices.FirstAsync(i => i.Id == p.InvoiceId, ct);
             var name = await db.Tenants.Where(t => t.Id == p.TenantId).Select(t => t.Name).FirstAsync(ct);
-            return Results.File(ReceiptRenderer.Render(p, inv, name, options), "application/pdf", $"{ReceiptRenderer.Number(p)}.pdf");
+            return Results.File(ReceiptRenderer.Render(p, inv, name, options, await docs.LookAsync(DocumentTemplateDefaults.Receipt, ct)), "application/pdf", $"{ReceiptRenderer.Number(p)}.pdf");
         });
 }

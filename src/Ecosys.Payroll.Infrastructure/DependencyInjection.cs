@@ -104,6 +104,7 @@ public static class DependencyInjection
         services.AddHttpClient<Services.Saas.IMpesaClient, Services.Saas.DarajaClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddScoped<Services.Saas.MpesaService>();
         services.AddScoped<Services.Saas.CrmMailer>();
+        services.AddScoped<Services.Saas.PlatformDocumentService>();
         if (config.GetValue("Usage:Enabled", true)) services.AddHostedService<Services.Saas.UsageJob>();
         services.AddSingleton(Services.Saas.AlertThresholds.From(config));
         services.AddScoped<Services.Saas.ActivityAlertService>();

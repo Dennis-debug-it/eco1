@@ -8,6 +8,8 @@ public partial class PayrollDbContext
     public const string InvoiceNumberSequence = "subscription_invoice_number";
     public const string TicketNumberSequence = "support_ticket_number";
     public const string QuotationNumberSequence = "quotation_number";
+    public const string ExpenseNumberSequence = "platform_expense_number";
+    public const string LetterNumberSequence = "company_letter_number";
 
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
@@ -28,6 +30,10 @@ public partial class PayrollDbContext
     public DbSet<Domain.Organisation.RestoreRequest> RestoreRequests => Set<Domain.Organisation.RestoreRequest>();
     public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
     public DbSet<Domain.Organisation.TenantEmailSettings> TenantEmailSettings => Set<Domain.Organisation.TenantEmailSettings>();
+    public DbSet<Domain.Organisation.PlatformBrand> PlatformBrands => Set<Domain.Organisation.PlatformBrand>();
+    public DbSet<Domain.Organisation.DocumentTemplate> DocumentTemplates => Set<Domain.Organisation.DocumentTemplate>();
+    public DbSet<Domain.Organisation.CompanyLetter> CompanyLetters => Set<Domain.Organisation.CompanyLetter>();
+    public DbSet<PlatformExpense> PlatformExpenses => Set<PlatformExpense>();
     public DbSet<Domain.Organisation.Lead> Leads => Set<Domain.Organisation.Lead>();
     public DbSet<Domain.Organisation.LeadActivity> LeadActivities => Set<Domain.Organisation.LeadActivity>();
     public DbSet<Domain.Organisation.Quotation> Quotations => Set<Domain.Organisation.Quotation>();
@@ -38,6 +44,25 @@ public partial class PayrollDbContext
         b.HasSequence<long>(InvoiceNumberSequence).StartsAt(1001);
         b.HasSequence<long>(TicketNumberSequence).StartsAt(1001);
         b.HasSequence<long>(QuotationNumberSequence).StartsAt(1001);
+        b.HasSequence<long>(ExpenseNumberSequence).StartsAt(1001);
+        b.HasSequence<long>(LetterNumberSequence).StartsAt(1001);
+        // Ecosys's own document design and letters: platform-level.
+        b.Entity<Domain.Organisation.PlatformBrand>(e => e.HasQueryFilter(x => !x.IsDeleted));
+        b.Entity<Domain.Organisation.DocumentTemplate>(e => { e.HasQueryFilter(x => !x.IsDeleted); e.HasIndex(x => x.Key).IsUnique().HasFilter("is_deleted = false"); });
+        b.Entity<Domain.Organisation.CompanyLetter>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => x.Number).IsUnique();
+            e.HasIndex(x => x.LeadId);
+            e.Property(x => x.RecipientEmail).HasConversion(encryptor.Converter());
+        });
+        // Ecosys's own expenses: platform-level.
+        b.Entity<PlatformExpense>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => x.Number).IsUnique();
+            e.HasIndex(x => new { x.Status, x.Date });
+        });
         TenantEntity<Domain.Organisation.TenantEmailSettings>(b, e =>
         {
             e.HasIndex(x => x.TenantId).IsUnique();
@@ -154,6 +179,14 @@ public partial class PayrollDbContext
             e.HasOne<SubscriptionInvoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
         });
     }
+
+    /// <summary>Next letter number, e.g. L-001001.</summary>
+    public async Task<string> NextLetterNumberAsync(CancellationToken ct) =>
+        $"L-{await Database.SqlQueryRaw<long>($"SELECT nextval('{LetterNumberSequence}') AS \"Value\"").SingleAsync(ct):000000}";
+
+    /// <summary>Next expense number, e.g. EXP-001001.</summary>
+    public async Task<string> NextExpenseNumberAsync(CancellationToken ct) =>
+        $"EXP-{await Database.SqlQueryRaw<long>($"SELECT nextval('{ExpenseNumberSequence}') AS \"Value\"").SingleAsync(ct):000000}";
 
     /// <summary>Next quotation number, e.g. Q-001001.</summary>
     public async Task<string> NextQuotationNumberAsync(CancellationToken ct) =>

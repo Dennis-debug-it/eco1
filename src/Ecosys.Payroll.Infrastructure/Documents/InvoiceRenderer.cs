@@ -6,18 +6,13 @@ namespace Ecosys.Payroll.Infrastructure.Documents;
 /// <summary>Tax invoice PDF for a subscription invoice.</summary>
 public static class InvoiceRenderer
 {
-    public static byte[] Render(SubscriptionInvoice inv, string customerName, SaasOptions seller)
+    public static byte[] Render(SubscriptionInvoice inv, string customerName, SaasOptions seller, DocumentLook? look = null)
     {
+        look ??= DocumentLook.Plain(seller, Domain.Organisation.DocumentTemplateDefaults.Invoice);
         var pdf = new PdfWriter();
-        float left = 50, right = pdf.Width - 50, y = 60;
-        pdf.Text(left, y, seller.SellerName, 16, bold: true);
-        pdf.Text(right, y, inv.Vat > 0 ? "TAX INVOICE" : "INVOICE", 14, bold: true, align: TextAlign.Right);
-        y += 16;
-        if (!string.IsNullOrWhiteSpace(seller.SellerAddress)) { pdf.Text(left, y, seller.SellerAddress, 9); y += 12; }
-        if (!string.IsNullOrWhiteSpace(seller.SellerTaxPin)) { pdf.Text(left, y, $"KRA PIN: {seller.SellerTaxPin}", 9); y += 12; }
-        if (!string.IsNullOrWhiteSpace(seller.SupportEmail)) { pdf.Text(left, y, seller.SupportEmail, 9); }
-
-        y = 110;
+        float left = DocumentLook.Left, right = DocumentLook.Right;
+        var y = look.Header(pdf, inv.Vat > 0 ? look.Template.Title : "INVOICE");
+        var top = y;
         pdf.Text(left, y, "Bill to", 9, bold: true);
         pdf.Text(330, y, "Invoice", 9, bold: true); pdf.Text(right, y, inv.Number, 9, align: TextAlign.Right);
         y += 13;
@@ -29,8 +24,8 @@ public static class InvoiceRenderer
         y += 13;
         pdf.Text(330, y, "Status", 9); pdf.Text(right, y, inv.Status == InvoiceStatus.Open && inv.AmountPaid > 0 ? "Part paid" : inv.Status.ToString(), 9, bold: true, align: TextAlign.Right);
 
-        y = 190;
-        pdf.Rect(left, y - 11, right - left, 16, 0.92f);
+        y = top + 72;
+        look.Band(pdf, y);
         pdf.Text(left + 4, y, "Description", 9, bold: true);
         pdf.Text(380, y, "Qty", 9, bold: true, align: TextAlign.Right);
         pdf.Text(460, y, "Unit price", 9, bold: true, align: TextAlign.Right);
@@ -60,6 +55,9 @@ public static class InvoiceRenderer
         pdf.Text(left, y, "How to pay", 9, bold: true);
         y += 13;
         foreach (var line in Wrap(seller.PaymentInstructions + $" Use {inv.Number} as the payment reference.", 95)) { pdf.Text(left, y, line, 9); y += 12; }
+        y = look.Paragraphs(pdf, look.Template.Closing, y + 10, 9);
+        look.Signature(pdf, y);
+        look.Footer(pdf);
         return pdf.ToBytes();
     }
 

@@ -1,23 +1,16 @@
 using Ecosys.Payroll.Domain.Organisation;
-using Ecosys.Payroll.Infrastructure.Services.Saas;
 
 namespace Ecosys.Payroll.Infrastructure.Documents;
 
-/// <summary>Quotation PDF for a lead, in the same layout as the subscription invoice.</summary>
+/// <summary>Quotation PDF for a lead, in Ecosys's document design.</summary>
 public static class QuotationRenderer
 {
-    public static byte[] Render(Quotation q, Lead lead, SaasOptions seller)
+    public static byte[] Render(Quotation q, Lead lead, DocumentLook look, IReadOnlyDictionary<string, string?> merge)
     {
         var pdf = new PdfWriter();
-        float left = 50, right = pdf.Width - 50, y = 60;
-        pdf.Text(left, y, seller.SellerName, 16, bold: true);
-        pdf.Text(right, y, "QUOTATION", 14, bold: true, align: TextAlign.Right);
-        y += 16;
-        if (!string.IsNullOrWhiteSpace(seller.SellerAddress)) { pdf.Text(left, y, seller.SellerAddress, 9); y += 12; }
-        if (!string.IsNullOrWhiteSpace(seller.SellerTaxPin)) { pdf.Text(left, y, $"KRA PIN: {seller.SellerTaxPin}", 9); y += 12; }
-        if (!string.IsNullOrWhiteSpace(seller.SupportEmail)) pdf.Text(left, y, seller.SupportEmail, 9);
-
-        y = 110;
+        const float left = DocumentLook.Left, right = DocumentLook.Right;
+        var y = look.Header(pdf);
+        var top = y;
         pdf.Text(left, y, "Prepared for", 9, bold: true);
         pdf.Text(330, y, "Quotation", 9, bold: true); pdf.Text(right, y, q.Revision > 0 ? $"{q.Number} (rev. {q.Revision})" : q.Number, 9, align: TextAlign.Right);
         y += 13;
@@ -28,9 +21,11 @@ public static class QuotationRenderer
         pdf.Text(330, y, "Valid until", 9); pdf.Text(right, y, q.ValidUntil.ToString("d MMM yyyy"), 9, align: TextAlign.Right);
         y += 13;
         if (lead.Employees is > 0) { pdf.Text(330, y, "Employees", 9); pdf.Text(right, y, lead.Employees.Value.ToString("#,0"), 9, align: TextAlign.Right); }
+        y = Math.Max(y, top + 39) + 20;
 
-        y = 190;
-        pdf.Rect(left, y - 11, right - left, 16, 0.92f);
+        y = look.Paragraphs(pdf, DocumentMerge.Apply(look.Template.Opening, merge), y);
+        y += 10;
+        look.Band(pdf, y);
         pdf.Text(left + 4, y, "Description", 9, bold: true);
         pdf.Text(380, y, "Qty", 9, bold: true, align: TextAlign.Right);
         pdf.Text(460, y, "Unit price", 9, bold: true, align: TextAlign.Right);
@@ -38,6 +33,7 @@ public static class QuotationRenderer
         y += 20;
         foreach (var l in q.Lines)
         {
+            if (y > DocumentLook.Bottom) { look.Footer(pdf); pdf.NewPage(); y = 60; }
             pdf.Text(left + 4, y, l.Description, 9, maxWidth: 290);
             pdf.Text(380, y, l.Quantity.ToString("#,0.##"), 9, align: TextAlign.Right);
             pdf.Text(460, y, l.UnitPrice.ToString("N2"), 9, align: TextAlign.Right);
@@ -50,30 +46,11 @@ public static class QuotationRenderer
         Total("Subtotal", q.Subtotal);
         Total($"VAT {q.VatRate * 100:0.##}%", q.Vat);
         Total("Total", q.Total, bold: true);
-
-        y += 20;
-        if (!string.IsNullOrWhiteSpace(q.Notes))
-        {
-            pdf.Text(left, y, "Notes", 9, bold: true); y += 13;
-            foreach (var para in q.Notes.Split('\n'))
-                foreach (var line in Wrap(para, 95)) { pdf.Text(left, y, line, 9); y += 12; }
-            y += 8;
-        }
-        pdf.Text(left, y, "Terms", 9, bold: true); y += 13;
-        var terms = $"Prices are in {q.Currency} and exclude VAT unless shown. This quotation is valid until {q.ValidUntil:d MMMM yyyy}. "
-                    + "Payroll, statutory returns, leave and employee self-service are included in every plan. Subscriptions are invoiced from the date the account is activated.";
-        foreach (var line in Wrap(terms, 95)) { pdf.Text(left, y, line, 9); y += 12; }
+        y += 16;
+        if (!string.IsNullOrWhiteSpace(q.Notes)) { pdf.Text(left, y, "Notes", 9, bold: true); y += 13; y = look.Paragraphs(pdf, q.Notes, y, 9); }
+        if (!string.IsNullOrWhiteSpace(look.Template.Closing)) { pdf.Text(left, y, "Terms", 9, bold: true); y += 13; y = look.Paragraphs(pdf, DocumentMerge.Apply(look.Template.Closing, merge), y, 9); }
+        look.Signature(pdf, y);
+        look.Footer(pdf);
         return pdf.ToBytes();
-    }
-
-    private static IEnumerable<string> Wrap(string text, int width)
-    {
-        var line = "";
-        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (line.Length + word.Length + 1 > width) { yield return line; line = word; }
-            else line = line.Length == 0 ? word : line + " " + word;
-        }
-        if (line.Length > 0) yield return line;
     }
 }
