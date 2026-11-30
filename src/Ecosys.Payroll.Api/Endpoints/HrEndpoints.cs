@@ -19,6 +19,11 @@ public sealed record PostingBody(bool Published, string? Description, DateOnly? 
 public sealed record InterviewBody(DateTimeOffset ScheduledAt, List<string>? Panel, int? Score, string? Recommendation, string? Notes,
     int? DurationMinutes = null, string? Location = null, string? MeetingLink = null, List<Guid>? PanelEmployeeIds = null);
 public sealed record InterviewFeedbackBody(int? Score, string? Recommendation, string? Notes);
+/// <summary>New details for an interview. If it was invited, the candidate (when <see cref="NotifyCandidate"/>) and the panel get a calendar update; <see cref="Note"/> goes to the candidate.</summary>
+public sealed record InterviewChangeBody(DateTimeOffset ScheduledAt, int? DurationMinutes, string? Location, string? MeetingLink, List<Guid>? PanelEmployeeIds, List<string>? Panel,
+    bool NotifyCandidate = true, string? Note = null);
+/// <summary><see cref="Reason"/> is kept on record, not sent; <see cref="Note"/> goes to the candidate.</summary>
+public sealed record InterviewCancelBody(string Reason, bool NotifyCandidate = true, string? Note = null);
 public sealed record HiringManagerBody(Guid? EmployeeId);
 public sealed record CandidateEmailTemplateBody(string Subject, string Body);
 public sealed record CandidateEmailDraftBody(CandidateEmailKind Kind, Guid? InterviewId);
@@ -92,7 +97,7 @@ public static class HrEndpoints
             var toScore = me is not { } myId ? 0 : (await db.JobApplications.AsNoTracking()
                     .Where(a => a.Stage == ApplicationStage.Interview || a.Stage == ApplicationStage.Screening || a.Stage == ApplicationStage.Offer)
                     .Select(a => a.Interviews).ToListAsync(ct))
-                .SelectMany(l => l).Count(i => i.PanelEmployeeIds.Contains(myId) && i.Score == null && i.ScheduledAt < DateTimeOffset.UtcNow.AddDays(1));
+                .SelectMany(l => l).Count(i => i.PanelEmployeeIds.Contains(myId) && i.Score == null && i.CancelledAt == null && i.ScheduledAt < DateTimeOffset.UtcNow.AddDays(1));
             return Results.Ok(new
             {
                 employeeId = me, directReports = team.Count,
@@ -337,18 +342,10 @@ public static class HrEndpoints
             await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
             if (a.Stage is ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn) throw new InvalidStateException($"The application is {a.Stage.ToString().ToLowerInvariant()}.");
             if (body.Score is < 1 or > 5) throw new DomainException("Score must be 1–5.", "VALIDATION");
-            var minutes = body.DurationMinutes ?? 60;
-            if (minutes is < 10 or > 480) throw new DomainException("An interview lasts between 10 minutes and 8 hours.", "VALIDATION");
-            var link = string.IsNullOrWhiteSpace(body.MeetingLink) ? null : body.MeetingLink.Trim();
-            if (link is not null && !(Uri.TryCreate(link, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps)) throw new DomainException("The meeting link must be an https:// address.", "VALIDATION");
-            var panelIds = (body.PanelEmployeeIds ?? []).Distinct().ToList();
-            var panel = await db.Employees.Where(e => panelIds.Contains(e.Id) && e.LegalEntityId == a.LegalEntityId && e.TerminationDate == null)
-                .Select(e => new { e.Id, name = e.FirstName + " " + e.LastName }).ToListAsync(ct);
-            if (panel.Count != panelIds.Count) throw new DomainException("Panel members must be current employees of this legal entity.", "VALIDATION");
-            var names = panel.Select(p => p.name).Concat((body.Panel ?? []).Select(n => n.Trim()).Where(n => n.Length > 0)).Distinct().ToList();
+            var (minutes, location, link, panelIds, names) = await InterviewDetailsAsync(db, a, body.DurationMinutes, body.Location, body.MeetingLink, body.PanelEmployeeIds, body.Panel, ct);
             var interview = new InterviewRecord
             {
-                ScheduledAt = body.ScheduledAt, DurationMinutes = minutes, Location = string.IsNullOrWhiteSpace(body.Location) ? null : body.Location.Trim(), MeetingLink = link,
+                ScheduledAt = body.ScheduledAt, DurationMinutes = minutes, Location = location, MeetingLink = link,
                 Panel = names, PanelEmployeeIds = panelIds, Score = body.Score, Recommendation = body.Recommendation, Notes = body.Notes,
                 FeedbackBy = body.Score is null && string.IsNullOrWhiteSpace(body.Recommendation) ? null : ctx.UserName,
             };
@@ -358,10 +355,49 @@ public static class HrEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(Hiring.View(ctx, a));
         });
+        // Reschedule or change an interview. An invited one gets a new calendar version, so calendars move the entry.
+        g.MapPut("/applications/{id:guid}/interviews/{interviewId:guid}", async (Guid id, Guid interviewId, InterviewChangeBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit,
+            CandidateEmailService emails, CancellationToken ct) =>
+        {
+            var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            if (a.Stage is ApplicationStage.Hired or ApplicationStage.Rejected or ApplicationStage.Withdrawn) throw new InvalidStateException($"The application is {a.Stage.ToString().ToLowerInvariant()}. Cancel the interview instead.");
+            var iv = a.Interviews.FirstOrDefault(i => i.Id == interviewId) ?? throw new NotFoundException(nameof(InterviewRecord), interviewId);
+            if (iv.IsCancelled) throw new InvalidStateException("This interview was cancelled. Schedule a new one.");
+            if (body.Note?.Length > 2000) throw new DomainException("Keep the note to the candidate under 2,000 characters.", "VALIDATION");
+            var (minutes, location, link, panelIds, names) = await InterviewDetailsAsync(db, a, body.DurationMinutes, body.Location, body.MeetingLink, body.PanelEmployeeIds, body.Panel, ct);
+            if (iv.InvitedAt is not null && body.ScheduledAt < DateTimeOffset.UtcNow && body.ScheduledAt != iv.ScheduledAt)
+                throw new DomainException("An invited interview can't be moved into the past.", "VALIDATION");
+            var changed = iv.ScheduledAt != body.ScheduledAt || iv.DurationMinutes != minutes || iv.Location != location || iv.MeetingLink != link
+                          || !iv.PanelEmployeeIds.ToHashSet().SetEquals(panelIds) || !iv.Panel.ToHashSet().SetEquals(names);
+            if (!changed) return Results.Ok(Hiring.View(ctx, a));
+            iv.ScheduledAt = body.ScheduledAt; iv.DurationMinutes = minutes; iv.Location = location; iv.MeetingLink = link; iv.PanelEmployeeIds = panelIds; iv.Panel = names;
+            if (iv.InvitedAt is not null) await emails.InterviewChangedAsync(a, iv, body.NotifyCandidate, body.Note, ct);
+            else
+            {
+                a.Interviews = [.. a.Interviews];
+                audit.Record("recruitment.interview.changed", nameof(JobApplication), id, new { interviewId, iv.ScheduledAt, invited = false }, a.LegalEntityId);
+                await db.SaveChangesAsync(ct);
+            }
+            return Results.Ok(Hiring.View(ctx, a));
+        });
+        // Cancel: an invited interview is removed from everyone's calendar by a cancellation.
+        g.MapPost("/applications/{id:guid}/interviews/{interviewId:guid}/cancel", async (Guid id, Guid interviewId, InterviewCancelBody body, ITenantContext ctx, PayrollDbContext db,
+            CandidateEmailService emails, CancellationToken ct) =>
+        {
+            var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
+            await Hiring.RequireHrOrHiringManagerAsync(ctx, db, a.JobRequisitionId, ct);
+            var iv = a.Interviews.FirstOrDefault(i => i.Id == interviewId) ?? throw new NotFoundException(nameof(InterviewRecord), interviewId);
+            if (string.IsNullOrWhiteSpace(body.Reason) || body.Reason.Length > 500) throw new DomainException("Record why the interview is cancelled (up to 500 characters).", "VALIDATION");
+            if (body.Note?.Length > 2000) throw new DomainException("Keep the note to the candidate under 2,000 characters.", "VALIDATION");
+            await emails.CancelInterviewAsync(a, iv, body.Reason, body.NotifyCandidate, body.Note, ct);
+            return Results.Ok(Hiring.View(ctx, a));
+        });
         g.MapPost("/applications/{id:guid}/interviews/{interviewId:guid}/feedback", async (Guid id, Guid interviewId, InterviewFeedbackBody body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
         {
             var a = await db.JobApplications.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(JobApplication), id);
             var iv = a.Interviews.FirstOrDefault(i => i.Id == interviewId) ?? throw new NotFoundException(nameof(InterviewRecord), interviewId);
+            if (iv.IsCancelled) throw new InvalidStateException("The interview was cancelled, so there is no feedback to record.");
             var r = await db.JobRequisitions.FirstAsync(x => x.Id == a.JobRequisitionId, ct);
             if (!Hiring.IsHr(ctx) && !Hiring.IsHiringManager(ctx, r) && !(ctx.EmployeeId is { } me && iv.PanelEmployeeIds.Contains(me)))
                 throw new ForbiddenException("Only HR, the hiring manager or the interview panel can record feedback.");
@@ -434,6 +470,22 @@ public static class HrEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(t);
         });
+    }
+
+    /// <summary>Checks an interview's length, place, link and panel (current employees of the application's company); returns them cleaned.</summary>
+    private static async Task<(int Minutes, string? Location, string? Link, List<Guid> PanelIds, List<string> Names)> InterviewDetailsAsync(PayrollDbContext db, JobApplication a,
+        int? durationMinutes, string? location, string? meetingLink, List<Guid>? panelEmployeeIds, List<string>? others, CancellationToken ct)
+    {
+        var minutes = durationMinutes ?? 60;
+        if (minutes is < 10 or > 480) throw new DomainException("An interview lasts between 10 minutes and 8 hours.", "VALIDATION");
+        var link = string.IsNullOrWhiteSpace(meetingLink) ? null : meetingLink.Trim();
+        if (link is not null && !(Uri.TryCreate(link, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps)) throw new DomainException("The meeting link must be an https:// address.", "VALIDATION");
+        var panelIds = (panelEmployeeIds ?? []).Distinct().ToList();
+        var panel = await db.Employees.Where(e => panelIds.Contains(e.Id) && e.LegalEntityId == a.LegalEntityId && e.TerminationDate == null)
+            .Select(e => new { e.Id, name = e.FirstName + " " + e.LastName }).ToListAsync(ct);
+        if (panel.Count != panelIds.Count) throw new DomainException("Panel members must be current employees of this legal entity.", "VALIDATION");
+        var names = panel.Select(p => p.name).Concat((others ?? []).Select(n => n.Trim()).Where(n => n.Length > 0)).Distinct().ToList();
+        return (minutes, string.IsNullOrWhiteSpace(location) ? null : location.Trim(), link, panelIds, names);
     }
 
     /// <summary>Tells a newly named hiring manager where to find the requisition. Queued; the caller saves.</summary>
