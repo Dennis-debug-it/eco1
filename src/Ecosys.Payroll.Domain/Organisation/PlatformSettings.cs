@@ -62,3 +62,30 @@ public enum SmtpSecurity
     /// <summary>No encryption. Only for a relay on the same network, and never with a password.</summary>
     None,
 }
+
+/// <summary>
+/// How an organisation's own emails (payslip notices, leave decisions, invitations to its staff) go out. By default they
+/// come from the platform's mail server under the platform's name. An organisation can put its own name and reply-to
+/// address on them, or send through its own SMTP server, which is used only once a test through it has succeeded.
+/// Sign-in codes, password resets and Ecosys's own messages always use the platform's server.
+/// </summary>
+public class TenantEmailSettings : TenantEntity
+{
+    /// <summary>Shown as the sender, e.g. "Acme HR". Null: the platform's.</summary>
+    public string? FromName { get; set; }
+    public string? ReplyTo { get; set; }
+
+    public bool UseOwnServer { get; set; }
+    public string? SmtpHost { get; set; }
+    public int SmtpPort { get; set; } = 587;
+    public SmtpSecurity SmtpSecurity { get; set; }
+    public string? SmtpUsername { get; set; }
+    public string? SmtpPassword { get; set; }
+    public string? FromAddress { get; set; }
+    /// <summary>When a test through the current server settings last succeeded. Cleared whenever they change.</summary>
+    public DateTimeOffset? VerifiedAt { get; set; }
+    public string? VerifiedBy { get; set; }
+    public string? LastTestError { get; set; }
+
+    public bool OwnServerReady => UseOwnServer && VerifiedAt is not null && !string.IsNullOrWhiteSpace(SmtpHost) && !string.IsNullOrWhiteSpace(FromAddress);
+}

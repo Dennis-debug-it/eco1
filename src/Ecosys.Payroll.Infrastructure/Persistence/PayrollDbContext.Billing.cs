@@ -27,6 +27,7 @@ public partial class PayrollDbContext
     public DbSet<MpesaTransaction> MpesaTransactions => Set<MpesaTransaction>();
     public DbSet<Domain.Organisation.RestoreRequest> RestoreRequests => Set<Domain.Organisation.RestoreRequest>();
     public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
+    public DbSet<Domain.Organisation.TenantEmailSettings> TenantEmailSettings => Set<Domain.Organisation.TenantEmailSettings>();
     public DbSet<Domain.Organisation.Lead> Leads => Set<Domain.Organisation.Lead>();
     public DbSet<Domain.Organisation.LeadActivity> LeadActivities => Set<Domain.Organisation.LeadActivity>();
     public DbSet<Domain.Organisation.Quotation> Quotations => Set<Domain.Organisation.Quotation>();
@@ -37,6 +38,11 @@ public partial class PayrollDbContext
         b.HasSequence<long>(InvoiceNumberSequence).StartsAt(1001);
         b.HasSequence<long>(TicketNumberSequence).StartsAt(1001);
         b.HasSequence<long>(QuotationNumberSequence).StartsAt(1001);
+        TenantEntity<Domain.Organisation.TenantEmailSettings>(b, e =>
+        {
+            e.HasIndex(x => x.TenantId).IsUnique();
+            e.Property(x => x.SmtpPassword).HasConversion(encryptor.Converter());
+        });
         // The operator's sales pipeline: platform-level, not any organisation's records.
         b.Entity<Domain.Organisation.Lead>(e =>
         {

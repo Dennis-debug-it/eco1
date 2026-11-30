@@ -166,4 +166,28 @@ public partial class SaasTests
 
         Assert.Contains("platform.crm.quotation.sent", await app.WithDbAsync(null, db => db.PayrollAuditLogs.Select(a => a.Action).ToListAsync()));
     }
+
+    [Fact]
+    public async Task Winning_a_lead_opens_its_organisation_and_emails_the_administrator_a_link()
+    {
+        var admin = await OperatorAsync();
+        var finance = await OperatorAsync(Roles.PlatformFinance);
+        var leadId = (await admin.PostJson($"{P}/crm/leads", new { company = "Mto Mills Ltd", contactName = "Baraka Kiprop", email = "baraka@mtomills.example", source = "Event", interestedPlanCode = "starter" }, HttpStatusCode.Created))["id"].Str();
+        var body = new { slug = "mto-mills", kraPin = NextPin(), trial = true };
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await finance.PostAsJsonAsync($"{P}/crm/leads/{leadId}/convert", body, PayrollApiFixture.Json)).StatusCode); // can't open organisations
+        var made = await admin.PostJson($"{P}/crm/leads/{leadId}/convert", body);
+        Assert.Null(made["temporaryPassword"]);
+        var orgId = Guid.Parse(made["organisationId"].Str());
+
+        var lead = await admin.GetJson($"{P}/crm/leads/{leadId}");
+        Assert.Equal("Won", lead["lead"]!["stage"].Str());
+        Assert.Equal("mto-mills", lead["organisation"]!["slug"].Str());
+        Assert.Equal("Trialing", (await SubscriptionAsync(orgId)).Status.ToString());
+        var welcome = await app.WithDbAsync(null, db => db.NotificationMessages.SingleAsync(m => m.Template == "platform.welcome" && m.TenantId == orgId));
+        Assert.Equal("baraka@mtomills.example", welcome.Recipient);
+        Assert.Contains("/reset-password?token=", welcome.Body);
+        Assert.Contains("platform.crm.lead.converted", await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.EntityId == Guid.Parse(leadId)).Select(a => a.Action).ToListAsync()));
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"{P}/crm/leads/{leadId}/convert", body with { slug = "mto-mills-2" }, PayrollApiFixture.Json)).StatusCode);
+    }
 }

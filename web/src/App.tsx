@@ -50,6 +50,7 @@ import TicketsPage, { TicketPage } from './pages/operator/Tickets'
 import HelpSupportPage from './pages/HelpSupport'
 import DataManagementPage from './pages/operator/DataManagement'
 import EmailDeliveryPage from './pages/operator/EmailDelivery'
+import EmailSettingsPage from './pages/EmailSettings'
 import LeadsPage from './pages/operator/Leads'
 import LeadDetailPage from './pages/operator/LeadDetail'
 import QuotationsPage from './pages/operator/Quotations'
@@ -138,33 +139,45 @@ export default function App() {
       { to: '/settings', label: 'My account & security', show: true },
     ] },
   ]
-  const nav: { to: string; label: string; show: boolean; section?: string }[] = operatorOnly ? [] : [
-    { to: '/', label: 'Dashboard', show: can(P.ReportsRead) },
-    { to: '/self-service', label: 'My workspace', show: staff, section: 'Me' },
-    { to: '/employees', label: 'Employees', show: can(P.EmployeesRead), section: 'People' },
-    { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
-    { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
-    { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
-    // Hiring managers see their own vacancies and interviews to score, without the recruitment permission.
-    { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: inPlan(Feature.Recruitment) && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
-    { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
-    { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff, section: 'HR' },
-    { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
-    { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && inPlan(Feature.Learning) },
-    { to: '/expenses', label: `Expenses${count(hrMe.data?.pendingExpenses)}`, show: can(P.ExpensesFinance) || staff },
-    { to: '/cases', label: 'Cases', show: can(P.HrCases) && inPlan(Feature.Cases) },
-    { to: '/hr-analytics', label: 'HR analytics', show: can(P.ReportsRead) },
-    { to: '/compensation', label: 'Compensation', show: can(P.CompensationManage) || can(P.SalaryRead), section: 'Payroll' },
-    { to: '/payroll', label: 'Payroll processing', show: can(P.SalaryRead) },
-    { to: '/statutory', label: 'Statutory compliance', show: can(P.StatutoryManage) || can(P.StatutoryApprove) || can(P.SalaryRead) },
-    { to: '/reports', label: 'Reports & audit', show: can(P.ReportsRead) || can(P.AuditRead) },
-    { to: '/settings', label: 'Settings & security', show: true, section: 'Administration' },
-    { to: '/data-protection', label: 'Data protection', show: can(P.OrganisationManage), section: 'Administration' },
-    { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage), section: 'Administration' },
-    { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage), section: 'Administration' },
-    { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage), section: 'Administration' },
-    { to: '/help', label: 'Help & support', show: !employeeOnly && !user.support, section: 'Administration' },
-    { to: '/whats-new', label: "What's new", show: true, section: 'Administration' },
+  // The customer menu: similar pages grouped under one icon each.
+  const customerGroups: NavGroup[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: 'home', items: [{ to: '/', label: 'Dashboard', show: can(P.ReportsRead) }] },
+    { id: 'me', label: 'My workspace', icon: 'user', items: [{ to: '/self-service', label: 'My workspace', show: staff }] },
+    { id: 'people', label: 'People', icon: 'users', items: [
+      { to: '/employees', label: 'Employees', show: can(P.EmployeesRead) },
+      { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
+      { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
+      { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
+      // Hiring managers see their own vacancies and interviews to score, without the recruitment permission.
+      { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: inPlan(Feature.Recruitment) && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
+      { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
+    ] },
+    { id: 'hr', label: 'Time, leave & HR', icon: 'briefcase', items: [
+      { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff },
+      { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
+      { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && inPlan(Feature.Learning) },
+      { to: '/expenses', label: `Expenses${count(hrMe.data?.pendingExpenses)}`, show: can(P.ExpensesFinance) || staff },
+      { to: '/cases', label: 'Cases', show: can(P.HrCases) && inPlan(Feature.Cases) },
+      { to: '/hr-analytics', label: 'HR analytics', show: can(P.ReportsRead) },
+    ] },
+    { id: 'payroll', label: 'Payroll', icon: 'wallet', items: [
+      { to: '/compensation', label: 'Compensation', show: can(P.CompensationManage) || can(P.SalaryRead) },
+      { to: '/payroll', label: 'Payroll processing', show: can(P.SalaryRead) },
+      { to: '/statutory', label: 'Statutory compliance', show: can(P.StatutoryManage) || can(P.StatutoryApprove) || can(P.SalaryRead) },
+      { to: '/reports', label: 'Reports & audit', show: can(P.ReportsRead) || can(P.AuditRead) },
+    ] },
+    { id: 'settings', label: 'Settings', icon: 'settings', items: [
+      { to: '/settings', label: 'Settings & security', show: true },
+      { to: '/email-settings', label: 'Email sender', show: can(P.OrganisationManage) },
+      { to: '/data-protection', label: 'Data protection', show: can(P.OrganisationManage) },
+      { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage) },
+      { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage) },
+      { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage) },
+    ] },
+    { id: 'help', label: 'Help', icon: 'help', items: [
+      { to: '/help', label: 'Help & support', show: !employeeOnly && !user.support },
+      { to: '/whats-new', label: "What's new", show: true },
+    ] },
   ]
 
   return (
@@ -176,14 +189,7 @@ export default function App() {
           <div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div>
           {menu.wide && <PinButton pinned={menu.pinned} onToggle={() => menu.setPinned(!menu.pinned)} />}
         </div>
-        {operatorOnly ? <NavGroups groups={operatorGroups} exact={['/operator']} /> : <nav className="nav" aria-label="Main">
-          {nav.filter(n => n.show).map((n, i, arr) => (
-            <div key={n.to}>
-              {n.section && (i === 0 || arr[i - 1].section !== n.section) && <div className="section">{n.section}</div>}
-              <NavLink to={n.to} end={n.to === '/' || n.to === '/operator'} className={({ isActive }) => (isActive ? 'active' : '')}>{n.label}</NavLink>
-            </div>
-          ))}
-        </nav>}
+        <NavGroups groups={operatorOnly ? operatorGroups : customerGroups} exact={['/', '/operator']} />
         <div className="user">
           <b>{user.displayName}</b>
           {user.roles.map(r => roleLabel[r] ?? r).join(', ')}
@@ -229,6 +235,7 @@ export default function App() {
           <Route path="/operator/crm/leads/:id" element={<LeadDetailPage />} />
           <Route path="/operator/crm/quotations" element={<QuotationsPage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
+          <Route path="/email-settings" element={<EmailSettingsPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />

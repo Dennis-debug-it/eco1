@@ -1,8 +1,10 @@
 using Ecosys.Payroll.Domain.Organisation;
 using Ecosys.Payroll.Domain.Payroll;
+using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
 using MailKit.Security;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -97,22 +99,63 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> log)
 /// The sender the outbox uses. Email goes through SMTP when it is switched on (in the console or the configuration);
 /// otherwise, and for WhatsApp and SMS, through the configured provider (<c>Notifications:Provider</c>: Ecosys, or the
 /// log in development). With <c>Notifications:Provider=Smtp</c> and SMTP not yet set up, emails fail and retry, so they
-/// show under Email delivery instead of vanishing into the log.
+/// show under Email delivery instead of vanishing into the log. An organisation's own messages use its
+/// <see cref="TenantEmailSettings"/>: its own verified SMTP server, or its sender name and reply-to on the platform's.
 /// </summary>
-public sealed class RoutingNotificationSender(PlatformSettingsService settings, SmtpEmailSender smtp, IServiceProvider services, IConfiguration config) : INotificationSender
+public sealed class RoutingNotificationSender(PlatformSettingsService settings, SmtpEmailSender smtp, IServiceProvider services, IConfiguration config, PayrollDbContext? db = null) : INotificationSender
 {
-    public Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
+    /// <summary>
+    /// Messages that always go through the platform's server: sign-in and security (a broken or hostile organisation mail
+    /// server must not stop codes and resets, or hide a changed bank account), and Ecosys's own messages.
+    /// </summary>
+    public static readonly string[] PlatformOnlyPrefixes = [.. Domain.Billing.UsageMeters.OwnTemplatePrefixes, "signup.", "tenant.", "employee.bank."];
+
+    public static bool PlatformOnly(string template) => PlatformOnlyPrefixes.Any(template.StartsWith);
+
+    public async Task<string?> SendAsync(NotificationMessage m, CancellationToken ct)
     {
         if (m.Channel == NotificationChannel.Email)
         {
+            var org = db is null || PlatformOnly(m.Template) ? null
+                : await db.TenantEmailSettings.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == m.TenantId, ct);
+            if (org is { OwnServerReady: true })
+            {
+                var own = ForOrganisation(org);
+                await EnsurePublicHostAsync(own.Host!, config, ct);
+                return await smtp.SendAsync(own, m, ct);
+            }
             var email = settings.Email();
-            if (email.SmtpEnabled || config["Notifications:Provider"] == "Smtp") return SendSmtpAsync(email, m, ct);
+            if (email.SmtpEnabled || config["Notifications:Provider"] == "Smtp")
+            {
+                if (org is not null) email = email with { FromName = Text(org.FromName) ?? email.FromName, ReplyTo = Text(org.ReplyTo) ?? email.ReplyTo };
+                return await smtp.SendAsync(email, m, ct);
+            }
         }
         INotificationSender fallback = config["Notifications:Provider"] == "Ecosys"
             ? services.GetRequiredService<EcosysNotificationSender>()
             : services.GetRequiredService<LogNotificationSender>();
-        return fallback.SendAsync(m, ct);
+        return await fallback.SendAsync(m, ct);
     }
 
-    private async Task<string?> SendSmtpAsync(EmailSettings s, NotificationMessage m, CancellationToken ct) => await smtp.SendAsync(s, m, ct);
+    public static EmailSettings ForOrganisation(TenantEmailSettings o) =>
+        new(true, Text(o.SmtpHost), o.SmtpPort, o.SmtpSecurity, Text(o.SmtpUsername), o.SmtpPassword, Text(o.FromAddress), Text(o.FromName) ?? EmailSettings.DefaultFromName, Text(o.ReplyTo));
+
+    /// <summary>Mail ports only, so an organisation's settings can't point this server at arbitrary services.</summary>
+    public static readonly int[] AllowedPorts = [25, 465, 587, 2525];
+
+    /// <summary>
+    /// An organisation's mail server must be on the public internet (checked again before every send, since DNS can change),
+    /// like webhook targets. Development may allow private addresses (Integrations:AllowPrivateWebhookTargets).
+    /// </summary>
+    public static async Task EnsurePublicHostAsync(string host, IConfiguration config, CancellationToken ct)
+    {
+        if (config.GetValue("Integrations:AllowPrivateWebhookTargets", false)) return;
+        System.Net.IPAddress[] addresses;
+        try { addresses = System.Net.IPAddress.TryParse(host, out var ip) ? [ip] : await System.Net.Dns.GetHostAddressesAsync(host, ct); }
+        catch (System.Net.Sockets.SocketException) { throw new InvalidOperationException($"The mail server {host} couldn't be found."); }
+        if (addresses.Length == 0 || addresses.Any(Integration.WebhookAddress.IsBlocked))
+            throw new InvalidOperationException("The mail server must be on the public internet.");
+    }
+
+    private static string? Text(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 }

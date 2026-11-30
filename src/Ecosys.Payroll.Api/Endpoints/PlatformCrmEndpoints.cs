@@ -3,6 +3,7 @@ using Ecosys.Payroll.Domain.Billing;
 using Ecosys.Payroll.Domain.Common;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Domain.Organisation;
+using Ecosys.Payroll.Domain.Payroll;
 using Ecosys.Payroll.Infrastructure.Documents;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
@@ -21,6 +22,8 @@ public sealed record QuotationLineBody(string Description, decimal Quantity, dec
 public sealed record QuotationBody(List<QuotationLineBody> Lines, DateOnly ValidUntil, string? Notes, string? CustomerName, string? CustomerEmail);
 public sealed record SendQuotationBody(string? Message);
 public sealed record QuotationOutcomeBody(bool Accepted, string? Note);
+/// <summary>Opens the won customer's organisation. Empty fields come from the lead.</summary>
+public sealed record ConvertLeadBody(string Slug, string KraPin, string? OrganisationName, string? LegalEntityName, string? AdminName, string? AdminEmail, string? PlanCode, bool Trial = true, string? Note = null);
 
 /// <summary>
 /// The sales pipeline: leads, their timeline of calls, meetings and emails, and quotations. Leads need
@@ -182,6 +185,45 @@ public static partial class PlatformEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         }).Need(PlatformPermissions.CrmManage);
+
+        // Won: open the customer's organisation from the lead, link it, and email their administrator a set-up link.
+        crm.MapPost("/leads/{id:guid}/convert", async (Guid id, ConvertLeadBody b, ITenantContext ctx, PayrollDbContext db, TenantProvisioner provisioner, BillingService billing,
+            Ecosys.Payroll.Infrastructure.Services.NotificationService notify, IConfiguration config, ILoggerFactory logs, IWebHostEnvironment env, CancellationToken ct) =>
+        {
+            if (!ctx.Has(PlatformPermissions.CrmManage)) throw new ForbiddenException($"Permission '{PlatformPermissions.CrmManage}' is required.");
+            var lead = await db.Leads.FirstOrDefaultAsync(l => l.Id == id, ct) ?? throw new NotFoundException("Lead", id);
+            if (lead.OrganisationId is not null) throw new InvalidStateException("This lead already has an organisation.");
+            if (lead.Stage == LeadStage.Lost) throw new InvalidStateException("This lead was lost. Reopen it first.");
+            var adminEmail = Clean(b.AdminEmail) ?? lead.Email ?? throw new DomainException("Enter the administrator's email address.", "VALIDATION");
+            var adminName = Clean(b.AdminName) ?? lead.ContactName ?? throw new DomainException("Enter the administrator's name.", "VALIDATION");
+            var plan = Clean(b.PlanCode) ?? (await db.Quotations.Where(q => q.LeadId == id && q.Status == QuotationStatus.Accepted).OrderByDescending(q => q.DecidedAt).Select(q => q.PlanCode).FirstOrDefaultAsync(ct)) ?? lead.InterestedPlanCode;
+            var name = Clean(b.OrganisationName) ?? lead.Company;
+            // Who did it, kept before provisioning switches the request to the new organisation.
+            var (platformTenant, actorId, actorName, ip) = (ctx.RequireTenant(), ctx.UserId, ctx.UserName, ctx.IpAddress);
+
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var r = await ProvisionFromConsoleAsync(new PlatformProvisionRequest(name, b.Slug ?? "", Clean(b.LegalEntityName), b.KraPin ?? "", adminEmail, adminName, plan, b.Trial),
+                provisioner, billing, db, notify, config, ct);
+            var from = lead.Stage;
+            lead.Stage = LeadStage.Won; lead.OrganisationId = r.TenantId; lead.ClosedAt = DateTimeOffset.UtcNow; lead.NextFollowUpOn = null; lead.LostReason = null;
+            lead.LastActivityAt = DateTimeOffset.UtcNow; lead.UpdatedAt = DateTimeOffset.UtcNow; lead.UpdatedBy = actorId;
+            if (from != LeadStage.Won)
+                db.LeadActivities.Add(new LeadActivity { LeadId = lead.Id, Kind = LeadActivityKind.StageChange, Summary = $"{Label(from)} → {Label(LeadStage.Won)}", Details = Clean(b.Note), ByName = actorName });
+            db.LeadActivities.Add(new LeadActivity
+            {
+                LeadId = lead.Id, Kind = LeadActivityKind.Note, Summary = $"Organisation opened: {name} (code '{r.Slug}'){(plan is null ? "" : $", {plan} plan{(b.Trial ? " on a trial" : "")}")}",
+                Details = $"Set-up link emailed to {adminEmail}.", ByName = actorName, OccurredAt = DateTimeOffset.UtcNow.AddMilliseconds(1),
+            });
+            db.PayrollAuditLogs.Add(new PayrollAuditLog
+            {
+                TenantId = platformTenant, ActorId = actorId, ActorName = actorName, Action = "platform.crm.lead.converted", EntityType = nameof(Lead), EntityId = lead.Id, IpAddress = ip,
+                Details = System.Text.Json.JsonSerializer.Serialize(new { lead.Company, organisationId = r.TenantId, r.Slug, plan }),
+            });
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            LogInvitation(r, logs, env);
+            return Results.Ok(new { organisationId = r.TenantId, slug = r.Slug, adminEmail, invited = true });
+        }).Need(PlatformPermissions.TenantsManage);
 
         crm.MapDelete("/leads/{id:guid}", async (Guid id, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
         {

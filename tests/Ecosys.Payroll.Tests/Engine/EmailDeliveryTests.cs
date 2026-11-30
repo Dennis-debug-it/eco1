@@ -118,70 +118,70 @@ public class EmailDeliveryTests
         var settings = new PlatformSettingsService(config, services.GetRequiredService<IServiceScopeFactory>(), NullLogger<PlatformSettingsService>.Instance);
         return new RoutingNotificationSender(settings, new SmtpEmailSender(NullLogger<SmtpEmailSender>.Instance), services, config);
     }
+}
 
-    /// <summary>Just enough SMTP to accept messages without TLS or authentication.</summary>
-    private sealed class FakeSmtpServer : IAsyncDisposable
+/// <summary>Just enough SMTP to accept messages without TLS or authentication.</summary>
+public sealed class FakeSmtpServer : IAsyncDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly System.Threading.Channels.Channel<string> _messages = System.Threading.Channels.Channel.CreateUnbounded<string>();
+    private readonly CancellationTokenSource _stop = new();
+    public System.Collections.Concurrent.ConcurrentBag<string> Commands { get; } = [];
+    public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+    public int Messages { get; private set; }
+
+    public static FakeSmtpServer Start()
     {
-        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-        private readonly System.Threading.Channels.Channel<string> _messages = System.Threading.Channels.Channel.CreateUnbounded<string>();
-        private readonly CancellationTokenSource _stop = new();
-        public System.Collections.Concurrent.ConcurrentBag<string> Commands { get; } = [];
-        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
-        public int Messages { get; private set; }
+        var s = new FakeSmtpServer();
+        s._listener.Start();
+        _ = s.AcceptAsync();
+        return s;
+    }
 
-        public static FakeSmtpServer Start()
-        {
-            var s = new FakeSmtpServer();
-            s._listener.Start();
-            _ = s.AcceptAsync();
-            return s;
-        }
+    public async Task<string> NextMessageAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        return await _messages.Reader.ReadAsync(timeout.Token);
+    }
 
-        public async Task<string> NextMessageAsync()
+    private async Task AcceptAsync()
+    {
+        try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            return await _messages.Reader.ReadAsync(timeout.Token);
-        }
-
-        private async Task AcceptAsync()
-        {
-            try
+            while (!_stop.IsCancellationRequested)
             {
-                while (!_stop.IsCancellationRequested)
+                using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                await using var stream = client.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII);
+                await using var writer = new StreamWriter(stream, Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
+                await writer.WriteLineAsync("220 fake ESMTP");
+                while (await reader.ReadLineAsync(_stop.Token) is { } line)
                 {
-                    using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    await using var stream = client.GetStream();
-                    using var reader = new StreamReader(stream, Encoding.ASCII);
-                    await using var writer = new StreamWriter(stream, Encoding.ASCII) { NewLine = "\r\n", AutoFlush = true };
-                    await writer.WriteLineAsync("220 fake ESMTP");
-                    while (await reader.ReadLineAsync(_stop.Token) is { } line)
+                    Commands.Add(line);
+                    var verb = line.Split(' ')[0].ToUpperInvariant();
+                    if (verb is "EHLO" or "HELO") { await writer.WriteLineAsync("250-fake"); await writer.WriteLineAsync("250 8BITMIME"); }
+                    else if (verb == "DATA")
                     {
-                        Commands.Add(line);
-                        var verb = line.Split(' ')[0].ToUpperInvariant();
-                        if (verb is "EHLO" or "HELO") { await writer.WriteLineAsync("250-fake"); await writer.WriteLineAsync("250 8BITMIME"); }
-                        else if (verb == "DATA")
-                        {
-                            await writer.WriteLineAsync("354 go ahead");
-                            var data = new StringBuilder();
-                            while (await reader.ReadLineAsync(_stop.Token) is { } l && l != ".") data.AppendLine(l);
-                            Messages++;
-                            await _messages.Writer.WriteAsync(data.ToString());
-                            await writer.WriteLineAsync("250 queued");
-                        }
-                        else if (verb == "QUIT") { await writer.WriteLineAsync("221 bye"); break; }
-                        else await writer.WriteLineAsync("250 ok");
+                        await writer.WriteLineAsync("354 go ahead");
+                        var data = new StringBuilder();
+                        while (await reader.ReadLineAsync(_stop.Token) is { } l && l != ".") data.AppendLine(l);
+                        Messages++;
+                        await _messages.Writer.WriteAsync(data.ToString());
+                        await writer.WriteLineAsync("250 queued");
                     }
+                    else if (verb == "QUIT") { await writer.WriteLineAsync("221 bye"); break; }
+                    else await writer.WriteLineAsync("250 ok");
                 }
             }
-            catch (OperationCanceledException) { }
-            catch (ObjectDisposedException) { }
         }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
+    }
 
-        public ValueTask DisposeAsync()
-        {
-            _stop.Cancel();
-            _listener.Stop();
-            return ValueTask.CompletedTask;
-        }
+    public ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        _listener.Stop();
+        return ValueTask.CompletedTask;
     }
 }

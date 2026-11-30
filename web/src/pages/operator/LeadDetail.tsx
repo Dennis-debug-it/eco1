@@ -51,7 +51,7 @@ export default function LeadDetailPage() {
       </div>
       {lead.stage === 'Lost' && lead.lostReason && <div className="alert">Lost: {lead.lostReason}</div>}
       {lead.stage === 'Won' && <div className="alert ok">Won{lead.closedAt && ` on ${fmt.date(lead.closedAt)}`}.{' '}
-        {organisation ? <>Customer: <Link to={`/operator/organisations/${organisation.id}`}>{organisation.name}</Link></> : 'Link the organisation opened for them by moving the lead to Won again from another stage.'}
+        {organisation ? <>Customer: <Link to={`/operator/organisations/${organisation.id}`}>{organisation.name}</Link></> : <>No organisation is linked yet.{can(PP.TenantsManage) && <> <button className="btn sm" onClick={() => setMoving('Won')}>Open their organisation</button></>}</>}
       </div>}
 
       <div className="grid c2" style={{ alignItems: 'start' }}>
@@ -144,28 +144,64 @@ function LogActivity({ lead, onDone }: { lead: Lead; onDone: () => void }) {
 }
 
 function MoveStage({ lead, to, onClose, onDone }: { lead: Lead; to: Stage; onClose: () => void; onDone: () => void }) {
+  const { can } = useAuth()
+  const canOpen = can(PP.TenantsManage) && !lead.organisationId
+  const [mode, setMode] = useState<'open' | 'link'>(to === 'Won' && canOpen ? 'open' : 'link')
   const [note, setNote] = useState('')
   const [lostReason, setLostReason] = useState('')
   const [organisationId, setOrganisationId] = useState(lead.organisationId ?? '')
-  const tenants = useQuery({ queryKey: ['platform-tenants', '', ''], queryFn: () => api.get<TenantRow[]>('/api/platform/tenants?status=&q='), enabled: to === 'Won' })
-  const save = useMutation({ mutationFn: () => api.post(`/api/platform/crm/leads/${lead.id}/stage`, { stage: to, note: note || null, lostReason: lostReason || null, organisationId: organisationId || null }), onSuccess: onDone })
+  const plans = usePlans(to === 'Won')
+  const slugOf = (n: string) => n.toLowerCase().replace(/\b(ltd|limited|plc|llc|inc)\b/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+  const [o, setO] = useState({ organisationName: lead.company, slug: slugOf(lead.company), kraPin: '', adminName: lead.contactName ?? '', adminEmail: lead.email ?? '', planCode: lead.interestedPlanCode ?? '', trial: true })
+  const tenants = useQuery({ queryKey: ['platform-tenants', '', ''], queryFn: () => api.get<TenantRow[]>('/api/platform/tenants?status=&q='), enabled: to === 'Won' && mode === 'link' })
+  const save = useMutation({
+    mutationFn: () => to === 'Won' && mode === 'open'
+      ? api.post<{ adminEmail: string }>(`/api/platform/crm/leads/${lead.id}/convert`, { ...o, planCode: o.planCode || null, note: note || null })
+      : api.post(`/api/platform/crm/leads/${lead.id}/stage`, { stage: to, note: note || null, lostReason: lostReason || null, organisationId: organisationId || null }),
+    onSuccess: () => { if (!(to === 'Won' && mode === 'open')) onDone() },
+  })
+  const opened = to === 'Won' && mode === 'open' && save.isSuccess
+  if (opened) return (
+    <Modal title="Organisation opened" onClose={onDone}>
+      <p>{o.organisationName} is ready with the organisation code <b className="mono">{o.slug}</b>. We emailed {o.adminEmail} a link to choose their password; it works once, for 3 days.</p>
+      <button className="btn primary" onClick={onDone}>Done</button>
+    </Modal>
+  )
+  const t = (k: keyof typeof o) => ({ value: String(o[k]), onChange: (e: { target: { value: string } }) => setO({ ...o, [k]: e.target.value }) })
   return (
-    <Modal title={`Move to ${stageLabel(to)}`} onClose={onClose}>
+    <Modal title={`Move to ${stageLabel(to)}`} onClose={onClose} width={to === 'Won' ? 680 : undefined}>
       <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
         <ErrorBox error={save.error} />
         {to === 'Lost' && <Field label="Why was it lost?">
           <input required list="lost-reasons" value={lostReason} onChange={e => setLostReason(e.target.value)} />
           <datalist id="lost-reasons">{['Price', 'Chose a competitor', 'Stayed with spreadsheets', 'No budget this year', 'No response', 'Missing feature'].map(r => <option key={r} value={r} />)}</datalist>
         </Field>}
-        {to === 'Won' && <Field label="Their organisation on the platform (optional)">
+        {to === 'Won' && canOpen && <div className="seg" role="radiogroup" aria-label="Their organisation" style={{ marginBottom: 12 }}>
+          <button type="button" role="radio" aria-checked={mode === 'open'} className={`btn sm${mode === 'open' ? ' primary' : ''}`} onClick={() => setMode('open')}>Open their organisation now</button>
+          <button type="button" role="radio" aria-checked={mode === 'link'} className={`btn sm${mode === 'link' ? ' primary' : ''}`} onClick={() => setMode('link')}>Link an existing one</button>
+        </div>}
+        {to === 'Won' && mode === 'open' && <>
+          <div className="form-grid">
+            <Field label="Organisation name"><input required {...t('organisationName')} /></Field>
+            <Field label="Organisation code (for signing in)"><input required pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" value={o.slug} onChange={e => setO({ ...o, slug: e.target.value.toLowerCase() })} /></Field>
+            <Field label="Employer KRA PIN"><input required placeholder="P051234567A" value={o.kraPin} onChange={e => setO({ ...o, kraPin: e.target.value.toUpperCase() })} /></Field>
+            <Field label="Plan">
+              <select {...t('planCode')}><option value="">None (operator-managed, not billed)</option>{plans.data?.filter(p => p.plan.isActive).map(p => <option key={p.plan.code} value={p.plan.code}>{p.plan.name}</option>)}</select>
+            </Field>
+            {o.planCode && <Field label="Start"><select value={o.trial ? 'trial' : 'now'} onChange={e => setO({ ...o, trial: e.target.value === 'trial' })}><option value="trial">With a free trial</option><option value="now">Billing from today</option></select></Field>}
+            <Field label="Administrator"><input required {...t('adminName')} /></Field>
+            <Field label="Administrator's email"><input required type="email" {...t('adminEmail')} /></Field>
+          </div>
+          <p className="small muted">They get an email with a single-use link to choose their password. You never see it.</p>
+        </>}
+        {to === 'Won' && mode === 'link' && <Field label="Their organisation on the platform (optional)">
           <select value={organisationId} onChange={e => setOrganisationId(e.target.value)}>
             <option value="">Not opened yet</option>
-            {tenants.data?.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {tenants.data?.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select>
         </Field>}
-        {to === 'Won' && !organisationId && <p className="small muted">Open their organisation under <Link to="/operator/organisations">Organisations</Link>, then link it here.</p>}
         <Field label="Note (optional)"><input value={note} onChange={e => setNote(e.target.value)} /></Field>
-        <div className="actions"><button className="btn primary" disabled={save.isPending}>Move</button><button type="button" className="btn" onClick={onClose}>Cancel</button></div>
+        <div className="actions"><button className="btn primary" disabled={save.isPending}>{to === 'Won' && mode === 'open' ? 'Open organisation and mark won' : 'Move'}</button><button type="button" className="btn" onClick={onClose}>Cancel</button></div>
       </form>
     </Modal>
   )

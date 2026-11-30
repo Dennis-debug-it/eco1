@@ -49,12 +49,12 @@ function NewOrganisation({ onClose }: { onClose: () => void }) {
   const refresh = useRefreshTenants()
   const plans = usePlans()
   const [f, setF] = useState({ organisationName: '', slug: '', legalEntityName: '', kraPin: '', adminName: '', adminEmail: '', planCode: '', trial: true })
-  const save = useMutation({ mutationFn: () => api.post<{ slug: string; adminEmail: string; temporaryPassword: string }>('/api/platform/tenants', { ...f, planCode: f.planCode || undefined }), onSuccess: () => refresh() })
+  const save = useMutation({ mutationFn: () => api.post<{ slug: string; adminEmail: string; invited: boolean }>('/api/platform/tenants', { ...f, planCode: f.planCode || undefined }), onSuccess: () => refresh() })
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   if (save.data) return (
     <Modal title="Organisation created" onClose={onClose}>
-      <dl className="kv"><dt>Sign-in code</dt><dd className="mono">{save.data.slug}</dd><dt>Administrator</dt><dd>{save.data.adminEmail}</dd><dt>One-time password</dt><dd className="mono">{save.data.temporaryPassword}</dd></dl>
-      <p className="small">Give the password to the administrator directly, not by email. It will not be shown again. They choose their own password and set up an authenticator app at first sign-in.</p>
+      <dl className="kv"><dt>Sign-in code</dt><dd className="mono">{save.data.slug}</dd><dt>Administrator</dt><dd>{save.data.adminEmail}</dd></dl>
+      <p className="small">We emailed {save.data.adminEmail} a link to choose their password (it works once, for 3 days). Nobody else sees it. They set up two-step verification at first sign-in.</p>
       <button className="btn primary" onClick={onClose}>Done</button>
     </Modal>
   )

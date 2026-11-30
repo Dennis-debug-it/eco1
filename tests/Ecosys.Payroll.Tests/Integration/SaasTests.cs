@@ -352,9 +352,14 @@ public partial class SaasTests(SaasFixture app) : IClassFixture<SaasFixture>
         Assert.Equal(HttpStatusCode.Created, (await AddEmployeeAsync(tenantAdmin, "C1")).StatusCode);
         Assert.DoesNotContain(tenants, t => t!["slug"].Str() == PlatformAdminProvisioner.PlatformSlug);
 
-        // Provision from the console with a one-time password.
+        // Provision from the console: the administrator is emailed a single-use link; the operator never sees a password.
         var made = await ops.PostJson($"{P}/tenants", new { organisationName = "Console Made Ltd", slug = "console-made", kraPin = NextPin(), adminEmail = "boss@made.example", adminName = "Boss Person", planCode = "starter", trial = true });
-        Assert.False(string.IsNullOrEmpty(made["temporaryPassword"].Str()));
+        Assert.Null(made["temporaryPassword"]);
+        Assert.True(made["invited"]!.GetValue<bool>());
+        var madeId = Guid.Parse(made["tenantId"].Str());
+        var welcome = await app.WithDbAsync(null, db => db.NotificationMessages.SingleAsync(m => m.Template == "platform.welcome" && m.TenantId == madeId));
+        Assert.Equal("boss@made.example", welcome.Recipient);
+        Assert.Contains("/reset-password?token=", welcome.Body);
     }
 
     [Fact]
