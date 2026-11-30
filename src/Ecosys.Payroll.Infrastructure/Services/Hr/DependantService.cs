@@ -48,7 +48,7 @@ public sealed class DependantService(PayrollDbContext db, ITenantContext tenant,
         foreach (var f in documents) d.DocumentFileIds.Add((await files.SaveAsync(f.FileName, f.Content, nameof(Dependant), d.Id, emp.Id, ct)).Id);
         db.Dependants.Add(d);
         audit.Record("benefits.dependant.submitted", nameof(Dependant), d.Id, new { d.Relationship, d.IsBeneficiary, d.BeneficiaryPercent, documents = documents.Count, byEmployee = access.IsSelf(emp.Id) }, emp.LegalEntityId);
-        await NotifyHrAsync(d, $"{emp.FirstName} {emp.LastName} ({emp.EmployeeNumber}) submitted a {(d.IsBeneficiary ? "beneficiary nomination" : "dependant")} for verification.", ct);
+        await NotifyHrAsync(d, new Dictionary<string, string?> { ["employee"] = $"{emp.FirstName} {emp.LastName}", ["employee_number"] = emp.EmployeeNumber, ["kind"] = d.IsBeneficiary ? "beneficiary nomination" : "dependant" }, ct);
         await db.SaveChangesAsync(ct);
         return d;
     }
@@ -96,7 +96,7 @@ public sealed class DependantService(PayrollDbContext db, ITenantContext tenant,
         }
         d.Status = DependantStatus.Approved; d.ApprovedBy = me; d.ApprovedAt = DateTimeOffset.UtcNow;
         audit.Record(self ? "benefits.dependant.self_approved" : "benefits.dependant.approved", nameof(Dependant), d.Id, new { d.IsBeneficiary, d.BeneficiaryPercent }, d.LegalEntityId);
-        await NotifyEmployeeAsync(d, "approved", $"Your {Kind(d)} for {d.FullName} ({d.Relationship.ToLowerInvariant()}) has been approved.", ct);
+        await NotifyEmployeeAsync(d, "approved", new Dictionary<string, string?> { ["kind"] = Kind(d), ["dependant"] = d.FullName, ["relationship"] = d.Relationship.ToLowerInvariant() }, ct);
         await db.SaveChangesAsync(ct);
         return d;
     }
@@ -110,7 +110,7 @@ public sealed class DependantService(PayrollDbContext db, ITenantContext tenant,
         if (access.IsSelf(d.EmployeeId) && !tenant.IsSystem) throw new ForbiddenException("You cannot decide on your own dependants.");
         d.Status = DependantStatus.Rejected; d.RejectedBy = tenant.RequireUser(); d.RejectedAt = DateTimeOffset.UtcNow; d.RejectionReason = reason.Trim();
         audit.Record("benefits.dependant.rejected", nameof(Dependant), d.Id, new { reason = d.RejectionReason }, d.LegalEntityId);
-        await NotifyEmployeeAsync(d, "rejected", $"Your {Kind(d)} for {d.FullName} was not approved: {d.RejectionReason}. You can submit it again with corrected details or documents.", ct);
+        await NotifyEmployeeAsync(d, "rejected", new Dictionary<string, string?> { ["kind"] = Kind(d), ["dependant"] = d.FullName, ["reason"] = d.RejectionReason }, ct);
         await db.SaveChangesAsync(ct);
         return d;
     }
@@ -155,20 +155,19 @@ public sealed class DependantService(PayrollDbContext db, ITenantContext tenant,
 
     private static string Kind(Dependant d) => d.IsBeneficiary ? "beneficiary nomination" : "dependant record";
 
-    private async Task NotifyHrAsync(Dependant d, string body, CancellationToken ct)
+    private async Task NotifyHrAsync(Dependant d, Dictionary<string, string?> values, CancellationToken ct)
     {
         var hr = (await db.Users.Where(u => u.IsActive).ToListAsync(ct))
             .Where(u => u.Id != tenant.UserId && u.EmployeeId != d.EmployeeId && Permissions.ForRoles(u.Roles).Contains(Permissions.HrBenefits)
                         && (u.LegalEntityIds.Count == 0 || u.LegalEntityIds.Contains(d.LegalEntityId)));
         foreach (var u in hr)
-            notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, "benefits.dependant.submitted", "Dependant or beneficiary awaiting verification",
-                body + " Check the supporting documents under People records → Dependants & beneficiaries.", nameof(Dependant), d.Id);
+            notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, "benefits.dependant.submitted", values, nameof(Dependant), d.Id);
     }
 
-    private async Task NotifyEmployeeAsync(Dependant d, string outcome, string body, CancellationToken ct)
+    private async Task NotifyEmployeeAsync(Dependant d, string outcome, Dictionary<string, string?> values, CancellationToken ct)
     {
         var e = await db.Employees.Where(x => x.Id == d.EmployeeId).Select(x => new { x.FirstName, x.Email }).FirstAsync(ct);
         if (!string.IsNullOrWhiteSpace(e.Email))
-            notify.Enqueue(NotificationChannel.Email, e.Email, e.FirstName, $"benefits.dependant.{outcome}", $"Dependant or beneficiary {outcome}", $"Hello {e.FirstName}, {body}", nameof(Dependant), d.Id);
+            notify.Send(NotificationChannel.Email, e.Email, e.FirstName, $"benefits.dependant.{outcome}", values, nameof(Dependant), d.Id);
     }
 }

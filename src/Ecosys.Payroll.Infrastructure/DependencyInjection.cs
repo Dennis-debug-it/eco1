@@ -103,6 +103,9 @@ public static class DependencyInjection
         services.AddSingleton(Services.Saas.MpesaOptions.From(config));
         services.AddHttpClient<Services.Saas.IMpesaClient, Services.Saas.DarajaClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddScoped<Services.Saas.MpesaService>();
+        services.AddScoped<Services.Saas.CrmMailer>();
+        services.AddSingleton<EmailTemplateService>();
+        services.AddScoped<Services.Saas.PlatformDocumentService>();
         if (config.GetValue("Usage:Enabled", true)) services.AddHostedService<Services.Saas.UsageJob>();
         services.AddSingleton(Services.Saas.AlertThresholds.From(config));
         services.AddScoped<Services.Saas.ActivityAlertService>();
@@ -112,14 +115,16 @@ public static class DependencyInjection
         services.AddSingleton<Services.Hr.HrReminderJob>();
         if (config.GetValue("Notifications:Enabled", true)) services.AddHostedService(sp => sp.GetRequiredService<Services.Hr.HrReminderJob>());
         services.AddSingleton(TimeProvider.System);
+        // Email goes through SMTP when it is set up (console or configuration); the rest through the configured provider.
         if (config["Notifications:Provider"] == "Ecosys")
-            services.AddHttpClient<INotificationSender, EcosysNotificationSender>(c =>
+            services.AddHttpClient<EcosysNotificationSender>(c =>
             {
                 c.BaseAddress = new Uri((config["Notifications:Ecosys:BaseUrl"] ?? throw new InvalidOperationException("Notifications:Ecosys:BaseUrl is required.")).TrimEnd('/') + "/");
                 c.Timeout = TimeSpan.FromSeconds(15);
             });
-        else
-            services.AddScoped<INotificationSender, LogNotificationSender>();
+        services.AddScoped<LogNotificationSender>();
+        services.AddSingleton<SmtpEmailSender>();
+        services.AddScoped<INotificationSender, RoutingNotificationSender>();
         services.AddSingleton<NotificationDispatcher>();
         if (config.GetValue("Notifications:Enabled", true)) services.AddHostedService(sp => sp.GetRequiredService<NotificationDispatcher>());
         services.AddScoped<AuditIntegrity>();

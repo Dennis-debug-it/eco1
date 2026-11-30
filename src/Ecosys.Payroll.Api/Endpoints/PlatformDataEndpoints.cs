@@ -65,8 +65,7 @@ public static partial class PlatformEndpoints
             // Tell the administrators while their accounts still exist, so they can ask for an export.
             var admins = (await db.Users.Where(u => u.TenantId == t.Id && u.IsActive).ToListAsync(ct)).Where(u => u.Roles.Contains(Roles.TenantAdministrator));
             foreach (var a in admins)
-                notify.Enqueue(NotificationChannel.Email, a.Email, a.DisplayName, "data.deletion.notice", $"{t.Name}'s records will be deleted from Ecosys",
-                    $"{t.Name} left Ecosys Payroll, and its records will be permanently deleted on or after {d.EarliestOn:d MMMM yyyy}. If you need a copy of your payroll and employee records first, reply to this email or contact Ecosys support before then. Subscription invoices are kept for tax purposes.",
+                notify.Send(NotificationChannel.Email, a.Email, a.DisplayName, "data.deletion.notice", new Dictionary<string, string?> { ["organisation"] = t.Name, ["date"] = d.EarliestOn.ToString("d MMMM yyyy") },
                     nameof(DeletionRequest), d.Id, t.Id);
             OperatorAudit(db, ctx, "platform.data.deletion_scheduled", new { organisation = t.Name, t.Slug, d.EarliestOn, d.Reason });
             await db.SaveChangesAsync(ct);

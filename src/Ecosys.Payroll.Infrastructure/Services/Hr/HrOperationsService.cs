@@ -221,13 +221,20 @@ public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServ
         using var isolationOff = db.SuppressTenantIsolation();
         var targets = new[] { today.AddDays(30), today.AddDays(7) };
         var messages = new List<NotificationMessage>();
-        void Add(Guid tenantId, string? email, string name, string subject, string body, string type, Guid id)
+        var templates = scope.ServiceProvider.GetRequiredService<EmailTemplateService>();
+        // Worded by the organisation's template, else Ecosys's; each item reminds once per date (the dedupe key), whatever the wording.
+        void Add(Guid tenantId, string? email, string name, string key, Dictionary<string, string?> values, string type, Guid id)
         {
             if (string.IsNullOrWhiteSpace(email)) return;
-            messages.Add(new NotificationMessage { TenantId = tenantId, Channel = NotificationChannel.Email, Recipient = email, RecipientName = name, Template = "hr.reminder", Subject = subject, Body = body, EntityType = type, EntityId = id, NextAttemptAt = DateTimeOffset.UtcNow });
+            var r = templates.Render(key, tenantId, name, values);
+            messages.Add(new NotificationMessage
+            {
+                TenantId = tenantId, Channel = NotificationChannel.Email, Recipient = email, RecipientName = name, Template = r.OutboxTemplate, Subject = r.Subject, Body = r.Body,
+                EntityType = type, EntityId = id, NextAttemptAt = DateTimeOffset.UtcNow, DedupeKey = $"{key}:{values.GetValueOrDefault("date")}",
+            });
         }
         var hrUsers = (await db.Users.Where(u => u.IsActive).ToListAsync(ct)).Where(u => u.Roles.Contains(Roles.HrAdministrator)).ToList();
-        void ToHr(Guid tenantId, string subject, string body, string type, Guid id) { foreach (var u in hrUsers.Where(u => u.TenantId == tenantId)) Add(tenantId, u.Email, u.DisplayName, subject, body, type, id); }
+        void ToHr(Guid tenantId, string key, Dictionary<string, string?> values, string type, Guid id) { foreach (var u in hrUsers.Where(u => u.TenantId == tenantId)) Add(tenantId, u.Email, u.DisplayName, key, values, type, id); }
 
         var certs = await db.TrainingEnrolments.Where(e => e.ExpiresOn != null && targets.Contains(e.ExpiresOn.Value))
             .Join(db.Employees, e => e.EmployeeId, x => x.Id, (e, x) => new { e.Id, e.TenantId, e.ExpiresOn, x.Email, x.FirstName, x.LastName, e.TrainingSessionId })
@@ -235,29 +242,29 @@ public sealed class HrReminderJob(Microsoft.Extensions.DependencyInjection.IServ
             .Join(db.TrainingCourses, x => x.TrainingCourseId, c => c.Id, (x, c) => new { x.x, c.Title }).ToListAsync(ct);
         foreach (var c in certs)
         {
-            var subject = $"Certificate expiring {c.x.ExpiresOn:dd MMM yyyy}: {c.Title}";
-            Add(c.x.TenantId, c.x.Email, c.x.FirstName, subject, $"Hello {c.x.FirstName}, your {c.Title} certificate expires on {c.x.ExpiresOn:dd MMM yyyy}. Please arrange refresher training.", "TrainingEnrolment", c.x.Id);
-            ToHr(c.x.TenantId, subject, $"{c.x.FirstName} {c.x.LastName}'s {c.Title} certificate expires on {c.x.ExpiresOn:dd MMM yyyy}.", "TrainingEnrolment", c.x.Id);
+            var date = c.x.ExpiresOn!.Value.ToString("dd MMM yyyy");
+            Add(c.x.TenantId, c.x.Email, c.x.FirstName, "hr.reminder.certificate", new() { ["course"] = c.Title, ["date"] = date }, "TrainingEnrolment", c.x.Id);
+            ToHr(c.x.TenantId, "hr.reminder.certificate.hr", new() { ["employee"] = $"{c.x.FirstName} {c.x.LastName}", ["course"] = c.Title, ["date"] = date }, "TrainingEnrolment", c.x.Id);
         }
         var docs = await db.EmployeeDocuments.Where(d => d.ExpiresOn != null && targets.Contains(d.ExpiresOn.Value))
             .Join(db.Employees, d => d.EmployeeId, e => e.Id, (d, e) => new { d.Id, d.TenantId, d.Title, d.Category, d.ExpiresOn, e.FirstName, e.LastName }).ToListAsync(ct);
         foreach (var d in docs)
         {
+            var values = new Dictionary<string, string?> { ["employee"] = $"{d.FirstName} {d.LastName}", ["date"] = d.ExpiresOn!.Value.ToString("dd MMM yyyy") };
             // A disciplinary title ("Final warning – absenteeism") is not for an inbox: say only that a confidential record lapses.
-            if (d.Category == DocumentCategory.Disciplinary)
-                ToHr(d.TenantId, "Confidential record reaching its end date", $"A confidential record on {d.FirstName} {d.LastName}'s file reaches its end date on {d.ExpiresOn:dd MMM yyyy}. Review it in People records.", "EmployeeDocument", d.Id);
-            else
-                ToHr(d.TenantId, $"Document expiring: {d.Title}", $"{d.FirstName} {d.LastName}: '{d.Title}' expires on {d.ExpiresOn:dd MMM yyyy}.", "EmployeeDocument", d.Id);
+            if (d.Category == DocumentCategory.Disciplinary) ToHr(d.TenantId, "hr.reminder.confidential", values, "EmployeeDocument", d.Id);
+            else { values["document"] = d.Title; ToHr(d.TenantId, "hr.reminder.document", values, "EmployeeDocument", d.Id); }
         }
         var contracts = await db.Employees.Where(e => e.TerminationDate == null && e.ContractEndDate != null && targets.Contains(e.ContractEndDate.Value)).ToListAsync(ct);
-        foreach (var e in contracts) ToHr(e.TenantId, $"Contract ending: {e.FirstName} {e.LastName}", $"{e.FirstName} {e.LastName}'s contract ends on {e.ContractEndDate:dd MMM yyyy}. Renew, convert or start the exit process.", "Employee", e.Id);
+        foreach (var e in contracts) ToHr(e.TenantId, "hr.reminder.contract", new() { ["employee"] = $"{e.FirstName} {e.LastName}", ["date"] = e.ContractEndDate!.Value.ToString("dd MMM yyyy") }, "Employee", e.Id);
         var probation = await db.Employees.Where(e => e.TerminationDate == null && e.ProbationEndDate != null && targets.Contains(e.ProbationEndDate.Value)).ToListAsync(ct);
-        foreach (var e in probation) ToHr(e.TenantId, $"Probation ending: {e.FirstName} {e.LastName}", $"{e.FirstName} {e.LastName}'s probation ends on {e.ProbationEndDate:dd MMM yyyy}. Complete the probation review (s.42: probation may not exceed 12 months in total).", "Employee", e.Id);
+        foreach (var e in probation) ToHr(e.TenantId, "hr.reminder.probation", new() { ["employee"] = $"{e.FirstName} {e.LastName}", ["date"] = e.ProbationEndDate!.Value.ToString("dd MMM yyyy") }, "Employee", e.Id);
 
-        // De-duplicate against today's run.
+        // De-duplicate against today's run, by item and dedupe key (not the subject, which a template can change).
         var since = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
-        var already = (await db.NotificationMessages.Where(m => m.Template == "hr.reminder" && m.CreatedAt >= since).Select(m => new { m.EntityId, m.Subject }).ToListAsync(ct)).Select(x => (x.EntityId, x.Subject)).ToHashSet();
-        var fresh = messages.Where(m => !already.Contains((m.EntityId, m.Subject))).ToList();
+        var already = (await db.NotificationMessages.Where(m => m.Template == "hr.reminder" && m.CreatedAt >= since).Select(m => new { m.EntityId, m.DedupeKey, m.Recipient }).ToListAsync(ct))
+            .Select(x => (x.EntityId, x.DedupeKey, x.Recipient)).ToHashSet();
+        var fresh = messages.Where(m => !already.Contains((m.EntityId, m.DedupeKey, m.Recipient))).ToList();
         db.NotificationMessages.AddRange(fresh);
         await db.SaveChangesAsync(ct);
         return fresh.Count;

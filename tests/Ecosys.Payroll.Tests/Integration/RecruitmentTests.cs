@@ -107,6 +107,66 @@ public class RecruitmentTests(PayrollApiFixture app)
     }
 
     [Fact]
+    public async Task Rescheduling_updates_the_same_calendar_entry_and_cancelling_removes_it()
+    {
+        var (_, application) = await OpenRequisitionAsync("Route Planner");
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        var (brian, other) = (await EmployeeIdAsync("SL006"), await EmployeeIdAsync("SL007"));
+        var emails = await app.WithDbAsync(null, db => db.Employees.Where(e => e.Id == brian || e.Id == other).ToDictionaryAsync(e => e.Id, e => e.Email!));
+        var at = new DateTimeOffset(2027, 3, 3, 7, 0, 0, TimeSpan.Zero);
+        var interviewId = (await hr.PostJson($"{B}/recruitment/applications/{application}/interviews", new { scheduledAt = at, durationMinutes = 60, location = "Head office", panelEmployeeIds = new[] { brian } }))["interviews"]![0]!["id"].Id();
+        var draft = await hr.PostJson($"{B}/recruitment/applications/{application}/email/draft", new { kind = "InterviewInvitation", interviewId });
+        await hr.PostJson($"{B}/recruitment/applications/{application}/email", new { kind = "InterviewInvitation", interviewId, subject = draft["subject"].Str(), body = draft["body"].Str() });
+        Task<List<Domain.Payroll.NotificationMessage>> Mail(string template) => app.WithDbAsync(null, db => db.NotificationMessages.Where(m => m.EntityId == application && m.Template == template).ToListAsync());
+
+        // Moved a day later, Brian swapped for a colleague.
+        await hr.PutJson($"{B}/recruitment/applications/{application}/interviews/{interviewId}",
+            new { scheduledAt = at.AddDays(1), durationMinutes = 90, location = "Head office", panelEmployeeIds = new[] { other }, note = "Sorry for the change: the panel had a clash." });
+        var toCandidate = Assert.Single(await Mail("recruitment.candidate.interviewchanged"));
+        Assert.Contains("Thursday 4 March 2027", toCandidate.Body);
+        Assert.Contains("Sorry for the change", toCandidate.Body);
+        var update = toCandidate.AttachmentContent!;
+        Assert.Contains("METHOD:REQUEST", update);
+        Assert.Contains($"UID:{interviewId}@ecosys-recruitment", update); // the same entry, moved
+        Assert.Contains("SEQUENCE:1", update);
+        Assert.Contains("DTSTART:20270304T070000Z", update);
+        Assert.Contains("DTEND:20270304T083000Z", update);
+        Assert.Equal(emails[other], Assert.Single(await Mail("recruitment.panel.update")).Recipient);
+        var dropped = Assert.Single(await Mail("recruitment.panel.cancelled"));
+        Assert.Equal(emails[brian], dropped.Recipient);
+        Assert.Contains("METHOD:CANCEL", dropped.AttachmentContent);
+        Assert.Contains("method=CANCEL", dropped.AttachmentContentType);
+
+        // Saving without a change tells nobody anything.
+        var count = await app.WithDbAsync(null, db => db.NotificationMessages.CountAsync(m => m.EntityId == application));
+        await hr.PutJson($"{B}/recruitment/applications/{application}/interviews/{interviewId}", new { scheduledAt = at.AddDays(1), durationMinutes = 90, location = "Head office", panelEmployeeIds = new[] { other } });
+        Assert.Equal(count, await app.WithDbAsync(null, db => db.NotificationMessages.CountAsync(m => m.EntityId == application)));
+        Assert.Equal(HttpStatusCode.BadRequest, (await hr.PostAsJsonAsync($"{B}/recruitment/applications/{application}/email", new { kind = "InterviewChanged", interviewId, subject = "x", body = "y" }, PayrollApiFixture.Json)).StatusCode);
+
+        // Cancelled: removed from every calendar; the internal reason stays internal.
+        Assert.Equal(HttpStatusCode.BadRequest, (await hr.PostAsJsonAsync($"{B}/recruitment/applications/{application}/interviews/{interviewId}/cancel", new { reason = "" }, PayrollApiFixture.Json)).StatusCode);
+        var view = await hr.PostJson($"{B}/recruitment/applications/{application}/interviews/{interviewId}/cancel", new { reason = "Role put on hold by finance", note = "We will be in touch soon." });
+        Assert.NotNull(view["interviews"]![0]!["cancelledAt"]);
+        var cancelled = Assert.Single(await Mail("recruitment.candidate.interviewcancelled"));
+        Assert.Contains("We will be in touch soon.", cancelled.Body);
+        Assert.DoesNotContain("finance", cancelled.Body);
+        Assert.Contains("METHOD:CANCEL", cancelled.AttachmentContent);
+        Assert.Contains("STATUS:CANCELLED", cancelled.AttachmentContent);
+        Assert.Contains("SEQUENCE:2", cancelled.AttachmentContent);
+        Assert.Contains(await Mail("recruitment.panel.cancelled"), m => m.Recipient == emails[other]);
+
+        Assert.Equal(HttpStatusCode.Conflict, (await hr.PostAsJsonAsync($"{B}/recruitment/applications/{application}/interviews/{interviewId}/feedback", new { score = 4 }, PayrollApiFixture.Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await hr.PutAsJsonAsync($"{B}/recruitment/applications/{application}/interviews/{interviewId}", new { scheduledAt = at.AddDays(2) }, PayrollApiFixture.Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await hr.PostAsJsonAsync($"{B}/recruitment/applications/{application}/interviews/{interviewId}/cancel", new { reason = "again" }, PayrollApiFixture.Json)).StatusCode);
+
+        // An interview nobody was invited to changes quietly.
+        var second = (await hr.PostJson($"{B}/recruitment/applications/{application}/interviews", new { scheduledAt = at.AddDays(7), panelEmployeeIds = new[] { brian } }))["interviews"]!.AsArray().Last()!["id"].Id();
+        var before = await app.WithDbAsync(null, db => db.NotificationMessages.CountAsync(m => m.EntityId == application));
+        await hr.PutJson($"{B}/recruitment/applications/{application}/interviews/{second}", new { scheduledAt = at.AddDays(8), panelEmployeeIds = new[] { brian } });
+        Assert.Equal(before, await app.WithDbAsync(null, db => db.NotificationMessages.CountAsync(m => m.EntityId == application)));
+    }
+
+    [Fact]
     public async Task Templates_are_worded_per_company_and_rejections_follow_a_decision()
     {
         var (_, application) = await OpenRequisitionAsync("Customs Clerk");
@@ -117,7 +177,7 @@ public class RecruitmentTests(PayrollApiFixture app)
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         await hr.PutJson($"{B}/recruitment/email-templates/Rejection?legalEntityId={le}", new { subject = "{JobTitle}: your application", body = "Dear {FirstName},\n\nThank you for applying to {Company}. We will not be progressing your application{RetentionNote}" });
         var templates = (await hr.GetJson($"{B}/recruitment/email-templates?legalEntityId={le}"))["templates"]!.AsArray();
-        Assert.Equal(3, templates.Count);
+        Assert.Equal(5, templates.Count); // invitation, next step, rejection, interview changed, interview cancelled
 
         // A rejection email only after the decision is recorded.
         var early = await hr.PostAsJsonAsync($"{B}/recruitment/applications/{application}/email", new { kind = "Rejection", subject = "x", body = "y" });

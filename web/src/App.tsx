@@ -49,6 +49,19 @@ import UsagePage from './pages/operator/Usage'
 import TicketsPage, { TicketPage } from './pages/operator/Tickets'
 import HelpSupportPage from './pages/HelpSupport'
 import DataManagementPage from './pages/operator/DataManagement'
+import EmailDeliveryPage from './pages/operator/EmailDelivery'
+import EmailSettingsPage from './pages/EmailSettings'
+import PlatformExpensesPage from './pages/operator/Expenses'
+import ProfitLossPage from './pages/operator/ProfitLoss'
+import DocumentDesignerPage from './pages/operator/DocumentDesigner'
+import LettersPage from './pages/operator/Letters'
+import LeadsPage from './pages/operator/Leads'
+import LeadDetailPage from './pages/operator/LeadDetail'
+import QuotationsPage from './pages/operator/Quotations'
+import RolloutsPage from './pages/operator/Rollouts'
+import EmailTemplatesPage from './pages/operator/EmailTemplates'
+import { NavGroups, type NavGroup } from './components/NavGroups'
+import { BrandMark, useOrganisationLogo } from './components/OrganisationBrand'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -64,6 +77,8 @@ export default function App() {
   const ready = !!user && !user.mustChangePassword && (!user.mfaRequired || user.mfaSatisfied)
   const hrMe = useHrMe(ready)
   const billing = useBillingStatus(ready)
+  // The organisation's own logo heads its workspace; operators keep the Ecosys mark.
+  const orgLogo = useOrganisationLogo(ready && !user!.roles.every(r => OperatorRoles.includes(r)), user?.tenantId)
   // Everyone who works on payroll should see that nothing can be paid yet, not only whoever started the migration.
   const migration = useQuery({ queryKey: ['migration'], queryFn: () => api.get<MigrationStatus>('/api/payroll/migration'), enabled: ready && !!user?.permissions.includes('employees.read') })
   // Public pages that work whether or not anyone is signed in on this browser:
@@ -101,49 +116,83 @@ export default function App() {
   const staff = !!user.employeeId
   const count = (n?: number) => (n ? ` (${n})` : '')
   // Menu items follow permissions; the API enforces them either way.
-  const operatorNav: { to: string; label: string; show: boolean; section?: string }[] = [
-    { to: '/operator', label: 'Overview', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
-    { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
-    { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage), section: 'Platform' },
-    { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
-    { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage), section: 'Platform' },
-    { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage), section: 'Platform' },
-    { to: '/operator/data', label: 'Backup & data', show: can(PP.DataManage) || can(PP.DataDelete), section: 'Platform' },
-    { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
-    { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
-    { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
+  // The operator console's menu: similar pages grouped under one icon each.
+  const operatorGroups: NavGroup[] = [
+    { id: 'overview', label: 'Overview', icon: 'home', items: [{ to: '/operator', label: 'Overview', show: can(PP.TenantsRead) }] },
+    { id: 'customers', label: 'Customers', icon: 'building', items: [
+      { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead) },
+      { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead) },
+      { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead) },
+    ] },
+    { id: 'finance', label: 'Finance', icon: 'receipt', items: [
+      { to: '/operator/subscriptions', label: 'Plans, subscriptions & invoices', show: can(PP.BillingRead) },
+      { to: '/operator/finance/expenses', label: 'Expenses', show: can(PP.BillingRead) },
+      { to: '/operator/finance/pnl', label: 'Profit & loss', show: can(PP.BillingRead) },
+    ] },
+    { id: 'sales', label: 'Sales', icon: 'handshake', items: [
+      { to: '/operator/crm/leads', label: 'Leads & pipeline', show: can(PP.CrmManage) },
+      { to: '/operator/crm/quotations', label: 'Quotations', show: can(PP.QuotesManage) },
+      { to: '/operator/letters', label: 'Letters', show: can(PP.CrmManage) },
+    ] },
+    { id: 'support', label: 'Support', icon: 'lifebuoy', items: [
+      { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage) },
+      { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage) },
+    ] },
+    { id: 'system', label: 'System', icon: 'activity', items: [
+      { to: '/operator/monitoring', label: 'Monitoring', show: can(PP.MonitorRead) },
+      { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead) },
+      { to: '/operator/data', label: 'Backup & data', show: can(PP.DataManage) || can(PP.DataDelete) },
+    ] },
+    { id: 'settings', label: 'Settings', icon: 'settings', items: [
+      { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage) },
+      { to: '/operator/email', label: 'Email delivery', show: can(PP.ConfigManage) },
+      { to: '/operator/email-templates', label: 'Email templates', show: can(PP.ConfigManage) },
+      { to: '/operator/documents', label: 'Document designer', show: can(PP.ConfigManage) },
+      { to: '/operator/rollouts', label: 'Feature rollouts', show: can(PP.ConfigManage) },
+      { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage) },
+      { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage) },
+      { to: '/settings', label: 'My account & security', show: true },
+    ] },
   ]
-  const nav: { to: string; label: string; show: boolean; section?: string }[] = operatorOnly ? operatorNav : [
-    { to: '/', label: 'Dashboard', show: can(P.ReportsRead) },
-    { to: '/self-service', label: 'My workspace', show: staff, section: 'Me' },
-    { to: '/employees', label: 'Employees', show: can(P.EmployeesRead), section: 'People' },
-    { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
-    { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
-    { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
-    // Hiring managers see their own vacancies and interviews to score, without the recruitment permission.
-    { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: inPlan(Feature.Recruitment) && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
-    { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
-    { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff, section: 'HR' },
-    { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
-    { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && inPlan(Feature.Learning) },
-    { to: '/expenses', label: `Expenses${count(hrMe.data?.pendingExpenses)}`, show: can(P.ExpensesFinance) || staff },
-    { to: '/cases', label: 'Cases', show: can(P.HrCases) && inPlan(Feature.Cases) },
-    { to: '/hr-analytics', label: 'HR analytics', show: can(P.ReportsRead) },
-    { to: '/compensation', label: 'Compensation', show: can(P.CompensationManage) || can(P.SalaryRead), section: 'Payroll' },
-    { to: '/payroll', label: 'Payroll processing', show: can(P.SalaryRead) },
-    { to: '/statutory', label: 'Statutory compliance', show: can(P.StatutoryManage) || can(P.StatutoryApprove) || can(P.SalaryRead) },
-    { to: '/reports', label: 'Reports & audit', show: can(P.ReportsRead) || can(P.AuditRead) },
-    { to: '/settings', label: 'Settings & security', show: true, section: 'Administration' },
-    { to: '/data-protection', label: 'Data protection', show: can(P.OrganisationManage), section: 'Administration' },
-    { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage), section: 'Administration' },
-    { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage), section: 'Administration' },
-    { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage), section: 'Administration' },
-    { to: '/help', label: 'Help & support', show: !employeeOnly && !user.support, section: 'Administration' },
-    { to: '/whats-new', label: "What's new", show: true, section: 'Administration' },
+  // The customer menu: similar pages grouped under one icon each.
+  const customerGroups: NavGroup[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: 'home', items: [{ to: '/', label: 'Dashboard', show: can(P.ReportsRead) }] },
+    { id: 'me', label: 'My workspace', icon: 'user', items: [{ to: '/self-service', label: 'My workspace', show: staff }] },
+    { id: 'people', label: 'People', icon: 'users', items: [
+      { to: '/employees', label: 'Employees', show: can(P.EmployeesRead) },
+      { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
+      { to: '/organogram', label: 'Organogram', show: can(P.EmployeesRead) },
+      { to: '/people-records', label: 'People records', show: can(P.HrDocuments) || (inPlan(Feature.PeopleRecords) && (can(P.HrBenefits) || can(P.HrAssets) || can(P.EmployeesRead))) },
+      // Hiring managers see their own vacancies and interviews to score, without the recruitment permission.
+      { to: '/recruitment', label: can(P.HrRecruitment) ? 'Recruitment' : `My hiring${count(hrMe.data?.interviewsToScore)}`, show: inPlan(Feature.Recruitment) && (can(P.HrRecruitment) || (hrMe.data?.hiring ?? 0) > 0 || (hrMe.data?.interviewsToScore ?? 0) > 0) },
+      { to: '/exits', label: 'Exits & final dues', show: can(P.HrSeparations) || can(P.PayrollPrepare) || can(P.PayrollApprove) },
+    ] },
+    { id: 'hr', label: 'Time, leave & HR', icon: 'briefcase', items: [
+      { to: '/leave', label: `Leave${count(hrMe.data?.pendingLeave)}`, show: can(P.LeaveApprove) || manager || staff },
+      { to: '/performance', label: `Performance${count(hrMe.data?.reviewsToComplete)}`, show: (can(P.HrPerformance) || manager || can(P.SalaryRead)) && inPlan(Feature.Performance) },
+      { to: '/learning', label: `Learning${count(hrMe.data?.pendingNominations)}`, show: (can(P.HrLearning) || manager || staff) && inPlan(Feature.Learning) },
+      { to: '/expenses', label: `Expenses${count(hrMe.data?.pendingExpenses)}`, show: can(P.ExpensesFinance) || staff },
+      { to: '/cases', label: 'Cases', show: can(P.HrCases) && inPlan(Feature.Cases) },
+      { to: '/hr-analytics', label: 'HR analytics', show: can(P.ReportsRead) },
+    ] },
+    { id: 'payroll', label: 'Payroll', icon: 'wallet', items: [
+      { to: '/compensation', label: 'Compensation', show: can(P.CompensationManage) || can(P.SalaryRead) },
+      { to: '/payroll', label: 'Payroll processing', show: can(P.SalaryRead) },
+      { to: '/statutory', label: 'Statutory compliance', show: can(P.StatutoryManage) || can(P.StatutoryApprove) || can(P.SalaryRead) },
+      { to: '/reports', label: 'Reports & audit', show: can(P.ReportsRead) || can(P.AuditRead) },
+    ] },
+    { id: 'settings', label: 'Settings', icon: 'settings', items: [
+      { to: '/settings', label: 'Settings & security', show: true },
+      { to: '/email-settings', label: 'Email sender', show: can(P.OrganisationManage) },
+      { to: '/data-protection', label: 'Data protection', show: can(P.OrganisationManage) },
+      { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage) },
+      { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage) },
+      { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage) },
+    ] },
+    { id: 'help', label: 'Help', icon: 'help', items: [
+      { to: '/help', label: 'Help & support', show: !employeeOnly && !user.support },
+      { to: '/whats-new', label: "What's new", show: true },
+    ] },
   ]
 
   return (
@@ -152,17 +201,10 @@ export default function App() {
       {!menu.docked && menu.open && <div className="menu-backdrop" aria-hidden onClick={menu.close} onMouseEnter={() => { if (menu.byHover) menu.close() }} />}
       <aside className="sidebar" id="main-menu" inert={!menu.docked && !menu.open} onMouseLeave={() => { if (menu.wide && !menu.docked) menu.close() }}>
         <div className="brand">
-          <div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div>
+          <BrandMark logo={orgLogo} organisation={user.tenantName} />
           {menu.wide && <PinButton pinned={menu.pinned} onToggle={() => menu.setPinned(!menu.pinned)} />}
         </div>
-        <nav className="nav" aria-label="Main">
-          {nav.filter(n => n.show).map((n, i, arr) => (
-            <div key={n.to}>
-              {n.section && (i === 0 || arr[i - 1].section !== n.section) && <div className="section">{n.section}</div>}
-              <NavLink to={n.to} end={n.to === '/' || n.to === '/operator'} className={({ isActive }) => (isActive ? 'active' : '')}>{n.label}</NavLink>
-            </div>
-          ))}
-        </nav>
+        <NavGroups groups={operatorOnly ? operatorGroups : customerGroups} exact={['/', '/operator']} />
         <div className="user">
           <b>{user.displayName}</b>
           {user.roles.map(r => roleLabel[r] ?? r).join(', ')}
@@ -174,7 +216,7 @@ export default function App() {
       <main className="main">
         {!menu.docked && <header className="topbar">
           <button className="menu-btn" aria-label="Menu" aria-expanded={menu.open} aria-controls="main-menu" onClick={menu.toggle}><span aria-hidden>☰</span></button>
-          <div className="brand"><div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div></div>
+          <div className="brand"><BrandMark logo={orgLogo} organisation={user.tenantName} /></div>
         </header>}
         {user.support && <SupportBanner support={user.support} />}
         {!user.support && can(P.SupportApprove) && <PendingSupportAlert />}
@@ -202,7 +244,18 @@ export default function App() {
           <Route path="/operator/tickets/:id" element={<TicketPage />} />
           <Route path="/help" element={<HelpSupportPage />} />
           <Route path="/operator/data" element={<DataManagementPage />} />
+          <Route path="/operator/email" element={<EmailDeliveryPage />} />
+          <Route path="/operator/email-templates" element={<EmailTemplatesPage />} />
+          <Route path="/operator/finance/expenses" element={<PlatformExpensesPage />} />
+          <Route path="/operator/finance/pnl" element={<ProfitLossPage />} />
+          <Route path="/operator/documents" element={<DocumentDesignerPage />} />
+          <Route path="/operator/letters" element={<LettersPage />} />
+          <Route path="/operator/rollouts" element={<RolloutsPage />} />
+          <Route path="/operator/crm/leads" element={<LeadsPage />} />
+          <Route path="/operator/crm/leads/:id" element={<LeadDetailPage />} />
+          <Route path="/operator/crm/quotations" element={<QuotationsPage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
+          <Route path="/email-settings" element={<EmailSettingsPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />

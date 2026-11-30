@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../../lib/api'
 import { Badge, ErrorBox, Field, Loading, PageHead } from '../../components/ui'
-import { FeatureRollouts } from './FeatureRollouts'
+import { Link } from 'react-router-dom'
 
 type Editable = {
   signupEnabled?: boolean | null; requireEmailVerification?: boolean | null; trialDays?: number | null; graceDays?: number | null; invoiceDueDays?: number | null
@@ -27,7 +27,6 @@ export default function ConfigurationPage() {
       {q.isLoading ? <Loading /> : q.data && <>
         <Maintenance s={q.data} />
         <SettingsForm s={q.data} />
-        <FeatureRollouts />
         <div className="grid c2" style={{ marginTop: 16 }}>
           <div className="card">
             <h3>Set on the server</h3>
@@ -42,15 +41,13 @@ export default function ConfigurationPage() {
             </dl>
           </div>
           <div className="card">
-            <h3>Email, SMS and WhatsApp</h3>
-            <p className="small muted" style={{ marginTop: 0 }}>Provider: {q.data.fixedSettings.notificationProvider}{!q.data.fixedSettings.notificationsEnabled && ' (sending is switched off)'}. Credentials stay in the server configuration.</p>
-            <div className="table-wrap"><table>
-              <thead><tr><th>Channel</th><th className="num">Sent (24 h)</th><th className="num">Waiting</th><th className="num">Failed (24 h)</th></tr></thead>
-              <tbody>{q.data.channels.map(c => <tr key={c.channel}>
-                <td>{c.channel === 'Sms' ? 'SMS' : c.channel}</td><td className="num">{fmt.int(c.sent24h)}</td><td className="num">{fmt.int(c.pending)}</td>
-                <td className="num">{c.failed24h ? <Badge status="Error">{c.failed24h}</Badge> : 0}</td>
-              </tr>)}</tbody>
-            </table></div>
+            <h3>Elsewhere in Settings</h3>
+            <dl className="kv">
+              <dt>Email delivery</dt><dd><Link to="/operator/email">The mail server for sign-in links, codes and notices</Link></dd>
+              <dt>Feature rollouts</dt><dd><Link to="/operator/rollouts">Gradual switch-on and rollback</Link></dd>
+              <dt>Reference data</dt><dd><Link to="/operator/reference">Statutory rules, banks and VAT rates</Link></dd>
+              <dt>SMS and WhatsApp</dt><dd>{q.data.fixedSettings.notificationProvider === 'Ecosys' ? 'Ecosys Notifications service' : 'Not delivered (development log)'}; set in the server configuration</dd>
+            </dl>
           </div>
         </div>
       </>}

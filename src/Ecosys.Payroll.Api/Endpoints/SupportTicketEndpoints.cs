@@ -47,8 +47,8 @@ public static class SupportTicketEndpoints
             db.SupportTicketMessages.Add(new SupportTicketMessage { TicketId = t.Id, AuthorName = me.DisplayName, Body = b.Body.Trim() });
             audit.Record("support.ticket.raised", nameof(SupportTicket), t.Id, new { t.Number, t.Subject, priority = t.Priority.ToString() });
             if (options.SupportEmail is { } inbox)
-                notify.Enqueue(NotificationChannel.Email, inbox, "Ecosys support", "support.ticket.new", $"[{t.Number}] {t.Priority}: {t.Subject}",
-                    $"New {t.Priority.ToString().ToLowerInvariant()} ticket from {me.DisplayName}. Answer it in the operator console under Support tickets.", nameof(SupportTicket), t.Id);
+                notify.Send(NotificationChannel.Email, inbox, "Ecosys support", "support.ticket.new",
+                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["priority"] = t.Priority.ToString().ToLowerInvariant(), ["ticket_subject"] = t.Subject, ["customer"] = me.DisplayName }, nameof(SupportTicket), t.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { t.Id, t.Number });
         });
@@ -70,8 +70,8 @@ public static class SupportTicketEndpoints
             if (t.Status is TicketStatus.WaitingOnCustomer or TicketStatus.Resolved) t.Status = TicketStatus.Open; // their reply reopens it
             t.LastActivityAt = DateTimeOffset.UtcNow;
             if (t.AssignedToId is { } op && await OperatorEmailAsync(db, op, ct) is { } email)
-                notify.Enqueue(NotificationChannel.Email, email, t.AssignedToName, "support.ticket.reply", $"[{t.Number}] Customer replied: {t.Subject}",
-                    $"{ctx.UserName} replied on {t.Number}. Read it in the operator console.", nameof(SupportTicket), t.Id);
+                notify.Send(NotificationChannel.Email, email, t.AssignedToName, "support.ticket.reply",
+                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject, ["customer"] = ctx.UserName }, nameof(SupportTicket), t.Id);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -154,8 +154,8 @@ public static partial class PlatformEndpoints
                 if (t.Status == TicketStatus.Open) t.Status = TicketStatus.InProgress;
                 if (t.AssignedToId is null) { t.AssignedToId = ctx.UserId; t.AssignedToName = ctx.UserName; }
                 if (t.RaisedByEmail is { } to)
-                    notify.Enqueue(NotificationChannel.Email, to, t.RaisedByName, "support.ticket.answered", $"[{t.Number}] Ecosys replied: {t.Subject}",
-                        $"Ecosys support replied to your ticket {t.Number}. Read and answer it in Ecosys Payroll under Help & support.", nameof(SupportTicket), t.Id, t.TenantId);
+                    notify.Send(NotificationChannel.Email, to, t.RaisedByName, "support.ticket.answered",
+                        new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject }, nameof(SupportTicket), t.Id, t.TenantId);
             }
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

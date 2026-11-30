@@ -65,8 +65,9 @@ public static class ProductionGuard
         {
             if (!(config["Payroll:PortalUrl"] ?? "").StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 yield return "Saas:Enabled needs Payroll:PortalUrl set to the public https:// address: sign-up confirmation and billing emails link to it.";
-            if (config.GetValue("Saas:RequireEmailVerification", true) && config.GetValue("Saas:SignupEnabled", true) && config["Auth:Mode"] != "Ecosys" && config["Notifications:Provider"] != "Ecosys")
-                yield return "Self-service sign-up confirms email addresses, but Notifications:Provider is not Ecosys, so the emails would never be sent. Configure email delivery or set Saas:SignupEnabled=false.";
+            if (config.GetValue("Saas:RequireEmailVerification", true) && config.GetValue("Saas:SignupEnabled", true) && config["Auth:Mode"] != "Ecosys"
+                && config["Notifications:Provider"] is not ("Ecosys" or "Smtp") && string.IsNullOrWhiteSpace(config["Notifications:Smtp:Host"]))
+                yield return "Self-service sign-up confirms email addresses, but no email delivery is configured, so the emails would never be sent. Set Notifications:Provider to Smtp (then add the mail server in the operator console under Settings > Email delivery) or Ecosys, set Notifications:Smtp:Host, or set Saas:SignupEnabled=false.";
         }
 
         if (config.GetValue("Integrations:AllowPrivateWebhookTargets", false))

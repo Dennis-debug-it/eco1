@@ -567,6 +567,15 @@ public sealed class InterviewRecord
     /// <summary>Panel members on the employee list: they receive the calendar invitation and may record feedback.</summary>
     public List<Guid> PanelEmployeeIds { get; set; } = [];
     public DateTimeOffset? InvitedAt { get; set; }
+    /// <summary>Panel members who were sent the calendar invitation, so a change can update or cancel theirs.</summary>
+    public List<Guid> InvitedPanelEmployeeIds { get; set; } = [];
+    /// <summary>The calendar invitation's version (iCalendar SEQUENCE): raised on every change after inviting, so calendars replace the entry.</summary>
+    public int Sequence { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    public string? CancelledBy { get; set; }
+    /// <summary>Why, for the record. Not sent to the candidate.</summary>
+    public string? CancelReason { get; set; }
+    public bool IsCancelled => CancelledAt is not null;
     public int? Score { get; set; }
     public string? Recommendation { get; set; }
     public string? Notes { get; set; }
@@ -574,7 +583,7 @@ public sealed class InterviewRecord
 }
 
 /// <summary>Emails to candidates that HR can word for their organisation.</summary>
-public enum CandidateEmailKind { InterviewInvitation, Progression, Rejection }
+public enum CandidateEmailKind { InterviewInvitation, Progression, Rejection, InterviewChanged, InterviewCancelled }
 
 /// <summary>
 /// A legal entity's wording for a candidate email, with {placeholders} filled from the application. Without a saved row

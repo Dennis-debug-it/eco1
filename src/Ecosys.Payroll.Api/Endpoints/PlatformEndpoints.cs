@@ -9,6 +9,7 @@ using Ecosys.Payroll.Infrastructure.Documents;
 using Ecosys.Payroll.Infrastructure.Persistence;
 using Ecosys.Payroll.Infrastructure.Security;
 using Ecosys.Payroll.Infrastructure.Seed;
+using Ecosys.Payroll.Infrastructure.Services;
 using Ecosys.Payroll.Infrastructure.Services.Saas;
 using Microsoft.EntityFrameworkCore;
 
@@ -160,18 +161,14 @@ public static partial class PlatformEndpoints
             });
         }).Need(PlatformPermissions.TenantsRead);
 
-        g.MapPost("/tenants", async (PlatformProvisionRequest req, TenantProvisioner provisioner, BillingService billing, PayrollDbContext db, CancellationToken ct) =>
+        g.MapPost("/tenants", async (PlatformProvisionRequest req, TenantProvisioner provisioner, BillingService billing, PayrollDbContext db, NotificationService notify,
+            IConfiguration config, ILoggerFactory logs, IWebHostEnvironment env, CancellationToken ct) =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var r = await provisioner.ProvisionAsync(new TenantProvisionRequest(req.OrganisationName, req.Slug, string.IsNullOrWhiteSpace(req.LegalEntityName) ? req.OrganisationName : req.LegalEntityName,
-                req.KraPin, req.AdminEmail, req.AdminName), ct);
-            if (!string.IsNullOrWhiteSpace(req.PlanCode))
-            {
-                if (req.Trial) { await billing.StartTrialAsync(r.TenantId, req.PlanCode, req.OrganisationName.Trim(), r.AdminEmail, BusinessClock.Today(), ct); await db.SaveChangesAsync(ct); }
-                else await billing.StartSubscriptionAsync(r.TenantId, req.PlanCode, BusinessClock.Today(), ct);
-            }
+            var r = await ProvisionFromConsoleAsync(req, provisioner, billing, db, notify, config, ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(new { tenantId = r.TenantId, slug = r.Slug, adminEmail = r.AdminEmail, temporaryPassword = r.TemporaryPassword });
+            LogInvitation(r, logs, env);
+            return Results.Ok(new { tenantId = r.TenantId, slug = r.Slug, adminEmail = r.AdminEmail, invited = true });
         }).Need(PlatformPermissions.TenantsManage);
 
         g.MapPost("/tenants/{id:guid}/subscription", async (Guid id, PlanCodeBody b, BillingService billing, EntitlementCache cache, CancellationToken ct) =>
@@ -229,11 +226,11 @@ public static partial class PlatformEndpoints
             return Results.Ok(new { inv.Id, inv.Number, inv.Status });
         }).Need(PlatformPermissions.BillingManage);
 
-        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, PayrollDbContext db, SaasOptions options, CancellationToken ct) =>
+        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, PayrollDbContext db, SaasOptions options, PlatformDocumentService docs, CancellationToken ct) =>
         {
             var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), id);
             var name = await db.Tenants.Where(t => t.Id == inv.TenantId).Select(t => t.Name).FirstAsync(ct);
-            return Results.File(InvoiceRenderer.Render(inv, name, options), "application/pdf", $"{inv.Number}.pdf");
+            return Results.File(InvoiceRenderer.Render(inv, name, options, await docs.LookAsync(DocumentTemplateDefaults.Invoice, ct)), "application/pdf", $"{inv.Number}.pdf");
         }).Need(PlatformPermissions.BillingRead);
 
         // Runs the billing cycle now (it also runs every few hours in the background).
@@ -274,6 +271,11 @@ public static partial class PlatformEndpoints
         g.MapSubscriptions();
         g.MapUsers();
         g.MapSettings();
+        g.MapEmailDelivery();
+        g.MapCrm();
+        g.MapFinance();
+        g.MapDocuments();
+        g.MapEmailTemplates();
         g.MapSecurity();
         g.MapMonitoring();
         g.MapReferenceData();
@@ -393,4 +395,37 @@ public static partial class PlatformEndpoints
         await db.Employees.Where(e => SubscriptionService.CountedStatuses.Contains(e.Status)).GroupBy(e => e.TenantId).Select(x => new { x.Key, n = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.n, ct);
 
     [GeneratedRegex("^[a-z0-9_-]{2,30}$")] private static partial Regex CodeRx();
+
+    /// <summary>
+    /// Opens an organisation from the console: provisions it, starts the plan, and emails its administrator a single-use
+    /// link to choose a password. The operator never sees a password. The caller holds the transaction and saves.
+    /// Note that provisioning switches the request's tenant context to the new organisation.
+    /// </summary>
+    private static async Task<ConsoleProvisioned> ProvisionFromConsoleAsync(PlatformProvisionRequest req, TenantProvisioner provisioner, BillingService billing, PayrollDbContext db,
+        NotificationService notify, IConfiguration config, CancellationToken ct)
+    {
+        if (config["Auth:Mode"] == "Ecosys") throw new InvalidStateException("Accounts are managed in the shared Ecosys identity service on this server.");
+        var r = await provisioner.ProvisionAsync(new TenantProvisionRequest(req.OrganisationName, req.Slug, string.IsNullOrWhiteSpace(req.LegalEntityName) ? req.OrganisationName : req.LegalEntityName,
+            req.KraPin, req.AdminEmail, req.AdminName), ct);
+        if (!string.IsNullOrWhiteSpace(req.PlanCode))
+        {
+            if (req.Trial) { await billing.StartTrialAsync(r.TenantId, req.PlanCode, req.OrganisationName.Trim(), r.AdminEmail, BusinessClock.Today(), ct); await db.SaveChangesAsync(ct); }
+            else await billing.StartSubscriptionAsync(r.TenantId, req.PlanCode, BusinessClock.Today(), ct);
+        }
+        var admin = await db.Users.FirstAsync(u => u.Id == r.AdminUserId, ct);
+        var link = PasswordResetEndpoints.IssueLink(admin, config, DateTimeOffset.UtcNow, PasswordResetEndpoints.InvitationLifetime);
+        notify.Send(NotificationChannel.Email, admin.Email, admin.DisplayName, "platform.welcome", new Dictionary<string, string?>
+        {
+            ["organisation"] = req.OrganisationName.Trim(), ["organisation_code"] = r.Slug, ["link"] = link, ["days"] = PasswordResetEndpoints.InvitationLifetime.TotalDays.ToString("0"),
+        }, nameof(Domain.Identity.User), admin.Id, r.TenantId);
+        await db.SaveChangesAsync(ct);
+        return new ConsoleProvisioned(r.TenantId, r.Slug, r.AdminEmail, link);
+    }
+
+    private sealed record ConsoleProvisioned(Guid TenantId, string Slug, string AdminEmail, string Link);
+
+    private static void LogInvitation(ConsoleProvisioned r, ILoggerFactory logs, IWebHostEnvironment env)
+    {
+        if (env.IsDevelopment()) logs.CreateLogger("Platform").LogInformation("Administrator invitation link for {Email} in {Slug}: {Link}", r.AdminEmail, r.Slug, r.Link);
+    }
 }

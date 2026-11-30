@@ -116,10 +116,10 @@ public static partial class PlatformEndpoints
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>A platform-level change, recorded in the platform organisation where operators' own actions live.</summary>
-    private static void OperatorAudit(PayrollDbContext db, ITenantContext ctx, string action, object details) =>
+    private static void OperatorAudit(PayrollDbContext db, ITenantContext ctx, string action, object details, string entityType = nameof(PlatformSettings), Guid? entityId = null) =>
         db.PayrollAuditLogs.Add(new PayrollAuditLog
         {
-            TenantId = ctx.RequireTenant(), ActorId = ctx.UserId, ActorName = ctx.UserName, Action = action, EntityType = nameof(PlatformSettings), EntityId = PlatformSettings.SingletonId,
+            TenantId = ctx.RequireTenant(), ActorId = ctx.UserId, ActorName = ctx.UserName, Action = action, EntityType = entityType, EntityId = entityId ?? PlatformSettings.SingletonId,
             IpAddress = ctx.IpAddress, Details = System.Text.Json.JsonSerializer.Serialize(details, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),
         });
 }

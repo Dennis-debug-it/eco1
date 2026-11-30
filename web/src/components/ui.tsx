@@ -19,8 +19,9 @@ const statusTone: Record<string, string> = {
   Pending: 'warn', PendingApproval: 'warn', Active: 'ok', Open: 'info', Closed: 'neutral', Confirmed: 'ok', Failed: 'danger', FileGenerated: 'info', Sent: 'info', Cancelled: 'neutral',
   Error: 'danger', Warning: 'warn', Posted: 'ok', Settled: 'neutral', Terminated: 'danger', Resigned: 'neutral', OnLeave: 'info', Suspended: 'warn', Probation: 'info',
   Trialing: 'info', PastDue: 'warn', Void: 'neutral', Managed: 'neutral', Applied: 'ok', Undone: 'neutral',
+  New: 'info', Contacted: 'info', Qualified: 'info', Proposal: 'warn', Negotiation: 'warn', Won: 'ok', Lost: 'neutral', Accepted: 'ok', Declined: 'danger', Withdrawn: 'neutral', Expired: 'warn',
 }
-const statusLabel: Record<string, string> = { Trialing: 'Free trial', PastDue: 'Past due', UnderReview: 'Under review', PaymentProcessing: 'Payment processing', PendingApproval: 'Pending approval', FileGenerated: 'File generated', OnLeave: 'On leave' }
+const statusLabel: Record<string, string> = { Trialing: 'Free trial', PastDue: 'Past due', UnderReview: 'Under review', PaymentProcessing: 'Payment processing', PendingApproval: 'Pending approval', FileGenerated: 'File generated', OnLeave: 'On leave', Proposal: 'Proposal sent' }
 
 export function Badge({ status, children }: { status: string; children?: ReactNode }) {
   return <span className={`badge ${statusTone[status] ?? 'neutral'}`}>{children ?? statusLabel[status] ?? status}</span>

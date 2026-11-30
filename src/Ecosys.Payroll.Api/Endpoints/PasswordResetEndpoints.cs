@@ -54,10 +54,8 @@ public static class PasswordResetEndpoints
                 // A normal link sent under a minute ago; a longer-lived invitation link is simply replaced.
                 if (user.PasswordResetExpiresAt is { } exp && exp > now.Add(TokenLifetime - ResendInterval) && exp <= now.Add(TokenLifetime)) continue;
                 var link = IssueLink(user, config, now, TokenLifetime);
-                notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.reset.link", "Reset your Ecosys Payroll password",
-                    $"We received a request to reset the password for {user.Email} in {tenant.Name} (organisation code '{tenant.Slug}'). Choose a new password here: {link} . " +
-                    "The link works for one hour and only once. If you didn't ask for this, ignore this email: your password has not changed.",
-                    nameof(User), user.Id, tenant.Id);
+                notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.reset.link",
+                    new Dictionary<string, string?> { ["email"] = user.Email, ["organisation"] = tenant.Name, ["organisation_code"] = tenant.Slug, ["link"] = link }, nameof(User), user.Id, tenant.Id);
                 db.PayrollAuditLogs.Add(new PayrollAuditLog { TenantId = tenant.Id, ActorId = user.Id, ActorName = user.Email, Action = "auth.password.reset.requested", EntityType = nameof(User), EntityId = user.Id });
                 if (env.IsDevelopment()) logs.CreateLogger("PasswordReset").LogInformation("Password reset link for {Email} in {Slug}: {Link}", user.Email, tenant.Slug, link);
             }
@@ -101,9 +99,11 @@ public static class PasswordResetEndpoints
                         var minutes = config.GetValue("Auth:LockoutMinutes", 15);
                         user.FailedLoginCount = 0; user.LockedUntil = now.AddMinutes(minutes);
                         db.PayrollAuditLogs.Add(new PayrollAuditLog { TenantId = tenant.Id, ActorId = user.Id, ActorName = user.Email, Action = "auth.locked", EntityType = nameof(User), EntityId = user.Id, Details = $"{{\"until\":\"{user.LockedUntil:O}\",\"via\":\"password-reset\"}}" });
-                        notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.locked", "Your Ecosys Payroll account was locked",
-                            $"Your account was locked at {BusinessClock.ToLocal(now):HH:mm} {BusinessClock.Abbreviation} after several incorrect authenticator codes on a password reset. It unlocks automatically in {minutes} minutes. If this wasn't you, someone may have access to your email: tell your administrator.",
-                            nameof(User), user.Id, tenant.Id);
+                        notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.locked", new Dictionary<string, string?>
+                        {
+                            ["time"] = NotificationService.LocalTime(now), ["reason"] = "after several incorrect authenticator codes on a password reset", ["minutes"] = minutes.ToString(),
+                            ["advice"] = "someone may have access to your email: tell your administrator",
+                        }, nameof(User), user.Id, tenant.Id);
                     }
                     await db.SaveChangesAsync(ct);
                     return Results.Json(new { title = "Invalid authentication code", status = 400, code = "MFA_CODE_INVALID", detail = "The authentication code is incorrect, has expired or was already used. Wait for the next code." }, statusCode: 400);
@@ -123,9 +123,8 @@ public static class PasswordResetEndpoints
             if (user.EmailVerificationTokenHash is not null) { user.EmailVerificationTokenHash = null; user.EmailVerificationExpiresAt = null; user.EmailVerifiedAt = now; }
             user.RotateSecurityStamp(); // signs out every session
             db.PayrollAuditLogs.Add(new PayrollAuditLog { TenantId = tenant.Id, ActorId = user.Id, ActorName = user.Email, Action = "auth.password.reset.completed", EntityType = nameof(User), EntityId = user.Id, Details = user.MfaEnabled ? "{\"mfa\":true}" : null });
-            notify.Enqueue(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.changed", "Your Ecosys Payroll password was changed",
-                $"The password for {user.Email} in {tenant.Name} was changed at {BusinessClock.ToLocal(now):HH:mm} {BusinessClock.Abbreviation} using a reset link, and every session was signed out. If this wasn't you, tell your administrator now.",
-                nameof(User), user.Id, tenant.Id);
+            notify.Send(NotificationChannel.Email, user.Email, user.DisplayName, "auth.password.changed",
+                new Dictionary<string, string?> { ["email"] = user.Email, ["organisation"] = tenant.Name, ["time"] = NotificationService.LocalTime(now) }, nameof(User), user.Id, tenant.Id);
             await db.SaveChangesAsync(ct);
             sessions.Invalidate(user.Id);
             return Results.Ok(new { slug = tenant.Slug, email = user.Email, mfaEnabled = user.MfaEnabled });

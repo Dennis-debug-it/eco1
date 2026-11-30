@@ -55,12 +55,8 @@ public static partial class PlatformEndpoints
             var admins = (await db.Users.Where(u => u.TenantId == id && u.IsActive).ToListAsync(ct)).Where(u => u.Roles.Contains(Roles.TenantAdministrator));
             var what = $"{(grant.Scope == SupportAccessScope.ReadOnly ? "read-only" : "read and change")} access for {grant.Minutes} minutes{(grant.IncludesPay ? ", including pay figures" : ", without pay figures")}";
             foreach (var a in admins)
-                notify.Enqueue(NotificationChannel.Email, a.Email, a.DisplayName, b.BreakGlass ? "support.access.breakglass" : "support.access.requested",
-                    b.BreakGlass ? $"Ecosys support opened emergency access to {t.Name}" : $"Ecosys support asks for access to {t.Name}",
-                    b.BreakGlass
-                        ? $"{grant.OperatorName} at Ecosys opened {what} without waiting for approval, because: {grant.Reason}. Every action is recorded in your audit log. You can end it now under Settings → Support access. If you didn't expect this, end it and contact Ecosys."
-                        : $"{grant.OperatorName} at Ecosys asks for {what}, because: {grant.Reason}. Approve or refuse it under Settings → Support access. Nothing happens unless an administrator approves it, and you can end it at any time.",
-                    nameof(SupportAccessGrant), grant.Id, id);
+                notify.Send(NotificationChannel.Email, a.Email, a.DisplayName, b.BreakGlass ? "support.access.breakglass" : "support.access.requested",
+                    new Dictionary<string, string?> { ["organisation"] = t.Name, ["operator"] = grant.OperatorName, ["access"] = what, ["reason"] = grant.Reason }, nameof(SupportAccessGrant), grant.Id, id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(SupportView(grant, now));
         }).Need(PlatformPermissions.SupportRequest);
@@ -185,10 +181,11 @@ public static class SupportAccessEndpoints
         }
         {
             if (op is null) return;
-            notify.Enqueue(NotificationChannel.Email, op.Email, op.DisplayName, $"support.access.{outcome}", $"{org} {outcome} your support access request",
-                outcome == "approved"
-                    ? $"{org} approved your request ({grant.Reason}). Open the session from the organisation's page in the operator console before {grant.ExpiresAt:HH:mm} UTC."
-                    : $"{org} refused your request ({grant.Reason}).{(string.IsNullOrWhiteSpace(grant.DecisionNote) ? "" : $" Their note: {grant.DecisionNote}")}",
+            notify.Send(NotificationChannel.Email, op.Email, op.DisplayName, $"support.access.{outcome}", new Dictionary<string, string?>
+                {
+                    ["organisation"] = org, ["reason"] = grant.Reason, ["expires_at"] = $"{grant.ExpiresAt:HH:mm} UTC",
+                    ["note_sentence"] = string.IsNullOrWhiteSpace(grant.DecisionNote) ? "" : $" Their note: {grant.DecisionNote}",
+                },
                 // Filed under the customer's organisation, where the grant lives: a request there can't write to the platform's.
                 nameof(SupportAccessGrant), grant.Id, grant.TenantId);
         }

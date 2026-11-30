@@ -112,12 +112,12 @@ public static class BillingEndpoints
             return Results.NoContent();
         });
 
-        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, ITenantContext ctx, SaasOptions options, PayrollDbContext db, CancellationToken ct) =>
+        g.MapGet("/invoices/{id:guid}/pdf", async (Guid id, ITenantContext ctx, SaasOptions options, PayrollDbContext db, Ecosys.Payroll.Infrastructure.Services.Saas.PlatformDocumentService docs, CancellationToken ct) =>
         {
             ctx.Require(Permissions.BillingManage);
             var inv = await db.SubscriptionInvoices.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw new NotFoundException(nameof(SubscriptionInvoice), id);
             var name = await db.Tenants.Where(t => t.Id == inv.TenantId).Select(t => t.Name).FirstAsync(ct);
-            return Results.File(InvoiceRenderer.Render(inv, name, options), "application/pdf", $"{inv.Number}.pdf");
+            return Results.File(InvoiceRenderer.Render(inv, name, options, await docs.LookAsync(Ecosys.Payroll.Domain.Organisation.DocumentTemplateDefaults.Invoice, ct)), "application/pdf", $"{inv.Number}.pdf");
         });
     }
 }

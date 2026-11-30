@@ -14,6 +14,9 @@ public readonly record struct PdfColor(float R, float G, float B)
         return new PdfColor(((v >> 16) & 255) / 255f, ((v >> 8) & 255) / 255f, (v & 255) / 255f);
     }
 
+    /// <summary>The colour mixed with white: <paramref name="amount"/> 0 is the colour itself, 1 is white.</summary>
+    public PdfColor Tint(float amount) => new(R + (1 - R) * amount, G + (1 - G) * amount, B + (1 - B) * amount);
+
     /// <summary>Relative luminance (WCAG); above ~0.6 the colour is too pale for text on white.</summary>
     public float Luminance
     {

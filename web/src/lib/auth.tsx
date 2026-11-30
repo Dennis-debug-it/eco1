@@ -68,4 +68,5 @@ export const PP = {
   PlansManage: 'platform.plans.manage', OperatorsManage: 'platform.operators.manage', ConfigManage: 'platform.config.manage', MonitorRead: 'platform.monitor.read',
   AuditRead: 'platform.audit.read', StatutoryManage: 'platform.statutory.manage', StatutoryApprove: 'platform.statutory.approve',
   SupportRequest: 'platform.support.request', SupportBreakGlass: 'platform.support.breakglass', AnnouncementsManage: 'platform.announcements.manage', TicketsManage: 'platform.tickets.manage', DataManage: 'platform.data.manage', DataDelete: 'platform.data.delete',
+  CrmManage: 'platform.crm.manage', QuotesManage: 'platform.quotes.manage',
 } as const

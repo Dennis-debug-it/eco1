@@ -215,9 +215,8 @@ public sealed partial class OfferLetterService(PayrollDbContext db, TenantContex
             l.ResponseTokenHash = Hash(token);
             link = $"{(config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example").TrimEnd('/')}/offer/{token}";
             var company = await db.LegalEntities.Where(e => e.Id == l.LegalEntityId).Select(e => e.Name).FirstAsync(ct);
-            notify.Enqueue(NotificationChannel.Email, app.Email, app.FirstName, "recruitment.offer.sent", $"Your offer from {company}",
-                $"Dear {app.FirstName}, {company} has sent you an offer of employment for the position of {l.JobTitle}. Read the letter and accept or decline it here: {link} . Please respond by {l.AcceptBy:d MMMM yyyy}.",
-                nameof(OfferLetter), l.Id);
+            notify.Send(NotificationChannel.Email, app.Email, app.FirstName, "recruitment.offer.sent",
+                new Dictionary<string, string?> { ["company"] = company, ["job"] = l.JobTitle, ["link"] = link, ["respond_by"] = l.AcceptBy.ToString("d MMMM yyyy") }, nameof(OfferLetter), l.Id);
         }
         app.OfferStatus = "Sent";
         audit.Record("recruitment.offer_letter.sent", nameof(OfferLetter), l.Id, new { l.Reference, l.AcceptBy, emailLink }, l.LegalEntityId);
@@ -364,11 +363,11 @@ public sealed partial class OfferLetterService(PayrollDbContext db, TenantContex
         var users = (await db.Users.Where(u => u.IsActive && u.TenantId == l.TenantId).ToListAsync(ct))
             .Where(u => Permissions.ForRoles(u.Roles).Contains(Permissions.HrRecruitment) && (u.LegalEntityIds.Count == 0 || u.LegalEntityIds.Contains(l.LegalEntityId)));
         foreach (var u in users)
-            notify.Enqueue(NotificationChannel.Email, u.Email, u.DisplayName, $"recruitment.offer.{(accepted ? "accepted" : "declined")}",
-                $"{app.FirstName} {app.LastName} {(accepted ? "accepted" : "declined")} the offer",
-                accepted ? $"{app.FirstName} {app.LastName} accepted the offer for {l.JobTitle} ({l.Reference}), starting {l.StartDate:d MMMM yyyy}. Hire them from Recruitment to create the employee record."
-                         : $"{app.FirstName} {app.LastName} declined the offer for {l.JobTitle} ({l.Reference}).{(l.DeclineReason is null ? "" : $" Reason given: {l.DeclineReason}")}",
-                nameof(OfferLetter), l.Id, l.TenantId);
+            notify.Send(NotificationChannel.Email, u.Email, u.DisplayName, $"recruitment.offer.{(accepted ? "accepted" : "declined")}", new Dictionary<string, string?>
+            {
+                ["candidate"] = $"{app.FirstName} {app.LastName}", ["job"] = l.JobTitle, ["reference"] = l.Reference, ["start"] = l.StartDate.ToString("d MMMM yyyy"),
+                ["reason_sentence"] = l.DeclineReason is null ? "" : $" Reason given: {l.DeclineReason}",
+            }, nameof(OfferLetter), l.Id, l.TenantId);
     }
 
     public static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
