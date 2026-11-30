@@ -53,8 +53,8 @@ export const roleLabel: Record<string, string> = {
 }
 export const roleHint: Record<string, string> = {
   PlatformAdministrator: 'Everything, including prices, platform settings and operator accounts',
-  PlatformOperations: 'Organisations, onboarding and system health. No revenue, invoices or prices',
-  PlatformFinance: 'Subscriptions, invoices, payments and revenue. No account administration',
+  PlatformOperations: 'Organisations, onboarding, system health and sales leads. No revenue, invoices, prices or quotations',
+  PlatformFinance: 'Subscriptions, invoices, payments, revenue, leads and quotations. No account administration',
 }
 
 /** Refreshes every console view that shows an organisation's state. */

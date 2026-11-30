@@ -49,6 +49,12 @@ import UsagePage from './pages/operator/Usage'
 import TicketsPage, { TicketPage } from './pages/operator/Tickets'
 import HelpSupportPage from './pages/HelpSupport'
 import DataManagementPage from './pages/operator/DataManagement'
+import EmailDeliveryPage from './pages/operator/EmailDelivery'
+import LeadsPage from './pages/operator/Leads'
+import LeadDetailPage from './pages/operator/LeadDetail'
+import QuotationsPage from './pages/operator/Quotations'
+import RolloutsPage from './pages/operator/Rollouts'
+import { NavGroups, type NavGroup } from './components/NavGroups'
 import MigrationPage, { type MigrationStatus } from './pages/Migration'
 import IntegrationsPage from './pages/Integrations'
 import SignupPage, { VerifyEmailPage } from './pages/Signup'
@@ -101,23 +107,38 @@ export default function App() {
   const staff = !!user.employeeId
   const count = (n?: number) => (n ? ` (${n})` : '')
   // Menu items follow permissions; the API enforces them either way.
-  const operatorNav: { to: string; label: string; show: boolean; section?: string }[] = [
-    { to: '/operator', label: 'Overview', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead), section: 'Platform' },
-    { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead), section: 'Platform' },
-    { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage), section: 'Platform' },
-    { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage), section: 'Platform' },
-    { to: '/operator/monitoring', label: 'System monitoring', show: can(PP.MonitorRead), section: 'Platform' },
-    { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage), section: 'Platform' },
-    { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage), section: 'Platform' },
-    { to: '/operator/data', label: 'Backup & data', show: can(PP.DataManage) || can(PP.DataDelete), section: 'Platform' },
-    { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead), section: 'Platform' },
-    { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage), section: 'Platform' },
-    { to: '/settings', label: 'Settings & security', show: true, section: 'Me' },
+  // The operator console's menu: similar pages grouped under one icon each.
+  const operatorGroups: NavGroup[] = [
+    { id: 'overview', label: 'Overview', icon: 'home', items: [{ to: '/operator', label: 'Overview', show: can(PP.TenantsRead) }] },
+    { id: 'customers', label: 'Customers', icon: 'building', items: [
+      { to: '/operator/organisations', label: 'Organisations', show: can(PP.TenantsRead) },
+      { to: '/operator/users', label: 'Users & licences', show: can(PP.TenantsRead) },
+      { to: '/operator/subscriptions', label: 'Plans & subscriptions', show: can(PP.BillingRead) },
+      { to: '/operator/usage', label: 'Usage & analytics', show: can(PP.TenantsRead) },
+    ] },
+    { id: 'sales', label: 'Sales', icon: 'handshake', items: [
+      { to: '/operator/crm/leads', label: 'Leads & pipeline', show: can(PP.CrmManage) },
+      { to: '/operator/crm/quotations', label: 'Quotations', show: can(PP.QuotesManage) },
+    ] },
+    { id: 'support', label: 'Support', icon: 'lifebuoy', items: [
+      { to: '/operator/tickets', label: 'Support tickets', show: can(PP.TicketsManage) },
+      { to: '/operator/announcements', label: 'Announcements', show: can(PP.AnnouncementsManage) },
+    ] },
+    { id: 'system', label: 'System', icon: 'activity', items: [
+      { to: '/operator/monitoring', label: 'Monitoring', show: can(PP.MonitorRead) },
+      { to: '/operator/security', label: 'Security & audit', show: can(PP.AuditRead) },
+      { to: '/operator/data', label: 'Backup & data', show: can(PP.DataManage) || can(PP.DataDelete) },
+    ] },
+    { id: 'settings', label: 'Settings', icon: 'settings', items: [
+      { to: '/operator/configuration', label: 'Platform configuration', show: can(PP.ConfigManage) },
+      { to: '/operator/email', label: 'Email delivery', show: can(PP.ConfigManage) },
+      { to: '/operator/rollouts', label: 'Feature rollouts', show: can(PP.ConfigManage) },
+      { to: '/operator/reference', label: 'Reference data', show: can(PP.ConfigManage) },
+      { to: '/operator/operators', label: 'Operator accounts', show: can(PP.OperatorsManage) },
+      { to: '/settings', label: 'My account & security', show: true },
+    ] },
   ]
-  const nav: { to: string; label: string; show: boolean; section?: string }[] = operatorOnly ? operatorNav : [
+  const nav: { to: string; label: string; show: boolean; section?: string }[] = operatorOnly ? [] : [
     { to: '/', label: 'Dashboard', show: can(P.ReportsRead) },
     { to: '/self-service', label: 'My workspace', show: staff, section: 'Me' },
     { to: '/employees', label: 'Employees', show: can(P.EmployeesRead), section: 'People' },
@@ -155,14 +176,14 @@ export default function App() {
           <div className="logo" aria-hidden>E</div><div>Ecosys Payroll<small>{user.tenantName}</small></div>
           {menu.wide && <PinButton pinned={menu.pinned} onToggle={() => menu.setPinned(!menu.pinned)} />}
         </div>
-        <nav className="nav" aria-label="Main">
+        {operatorOnly ? <NavGroups groups={operatorGroups} exact={['/operator']} /> : <nav className="nav" aria-label="Main">
           {nav.filter(n => n.show).map((n, i, arr) => (
             <div key={n.to}>
               {n.section && (i === 0 || arr[i - 1].section !== n.section) && <div className="section">{n.section}</div>}
               <NavLink to={n.to} end={n.to === '/' || n.to === '/operator'} className={({ isActive }) => (isActive ? 'active' : '')}>{n.label}</NavLink>
             </div>
           ))}
-        </nav>
+        </nav>}
         <div className="user">
           <b>{user.displayName}</b>
           {user.roles.map(r => roleLabel[r] ?? r).join(', ')}
@@ -202,6 +223,11 @@ export default function App() {
           <Route path="/operator/tickets/:id" element={<TicketPage />} />
           <Route path="/help" element={<HelpSupportPage />} />
           <Route path="/operator/data" element={<DataManagementPage />} />
+          <Route path="/operator/email" element={<EmailDeliveryPage />} />
+          <Route path="/operator/rollouts" element={<RolloutsPage />} />
+          <Route path="/operator/crm/leads" element={<LeadsPage />} />
+          <Route path="/operator/crm/leads/:id" element={<LeadDetailPage />} />
+          <Route path="/operator/crm/quotations" element={<QuotationsPage />} />
           <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
           <Route path="/employees" element={<EmployeesPage />} />

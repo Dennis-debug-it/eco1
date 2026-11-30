@@ -18,6 +18,7 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
 {
     private static readonly TimeSpan Ttl = TimeSpan.FromSeconds(15);
     private readonly SaasOptions _baseline = SaasOptions.From(config);
+    private readonly EmailSettings _emailBaseline = EmailSettings.FromConfig(config);
     private readonly object _gate = new();
     private (PlatformSettings? Row, IReadOnlyList<Domain.Billing.VatRateVersion> Vat, DateTimeOffset At)? _cache;
 
@@ -33,6 +34,12 @@ public sealed class PlatformSettingsService(IConfiguration config, IServiceScope
         var versions = _cache?.Vat ?? [];
         return versions.Where(v => v.EffectiveFrom <= day).OrderByDescending(v => v.EffectiveFrom).Select(v => (decimal?)v.Rate).FirstOrDefault() ?? _baseline.VatRate;
     }
+
+    /// <summary>The server configuration's email settings, before console changes.</summary>
+    public EmailSettings EmailBaseline => _emailBaseline;
+
+    /// <summary>Outgoing email settings in force: the configuration with the console's changes over it.</summary>
+    public EmailSettings Email() => EmailSettings.Apply(_emailBaseline, Row());
 
     public MaintenanceState Maintenance()
     {

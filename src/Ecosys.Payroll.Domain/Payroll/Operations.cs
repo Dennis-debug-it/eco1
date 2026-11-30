@@ -44,8 +44,10 @@ public class NotificationMessage : TenantEntity
     public DateTimeOffset? SentAt { get; set; }
     public string? LastError { get; set; }
     public string? ProviderReference { get; set; }
-    /// <summary>One optional text attachment, e.g. an interview's calendar invitation (text/calendar).</summary>
+    /// <summary>One optional attachment, e.g. an interview's calendar invitation (text/calendar) or a quotation (PDF, base64).</summary>
     public string? AttachmentName { get; set; }
     public string? AttachmentContentType { get; set; }
     public string? AttachmentContent { get; set; }
+    /// <summary>True when <see cref="AttachmentContent"/> holds base64 bytes (e.g. a PDF) rather than text.</summary>
+    public bool AttachmentIsBase64 { get; set; }
 }

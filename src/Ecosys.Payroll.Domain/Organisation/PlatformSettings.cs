@@ -5,7 +5,8 @@ namespace Ecosys.Payroll.Domain.Organisation;
 /// <summary>
 /// Platform-wide settings the operator changes from the console. One row. Every field is optional: empty means "use the
 /// server's configuration", so a field added later never loads as a zero or false that nobody chose.
-/// SaaS mode itself, VAT, and credentials for email and SMS providers stay in the server configuration.
+/// SaaS mode itself, VAT, and credentials for SMS, WhatsApp and payment providers stay in the server configuration. The SMTP
+/// password is the one credential the console holds, encrypted, so a platform administrator can connect the mail server.
 /// </summary>
 public class PlatformSettings : Entity
 {
@@ -34,6 +35,30 @@ public class PlatformSettings : Entity
     /// <summary>Days an organisation's records are kept after it leaves before deletion may be scheduled. Null: 90.</summary>
     public int? DataRetentionDays { get; set; }
 
+    // Outgoing email (SMTP). Null fields use the server configuration (Notifications:Smtp:*). The password is encrypted at
+    // rest and never returned by the API.
+    /// <summary>True: email goes out through the SMTP server below. False: through the configured provider. Null: configuration.</summary>
+    public bool? SmtpEnabled { get; set; }
+    public string? SmtpHost { get; set; }
+    public int? SmtpPort { get; set; }
+    public SmtpSecurity? SmtpSecurity { get; set; }
+    public string? SmtpUsername { get; set; }
+    public string? SmtpPassword { get; set; }
+    public string? EmailFromAddress { get; set; }
+    public string? EmailFromName { get; set; }
+    public string? EmailReplyTo { get; set; }
+
     /// <summary>Background jobs the operator has paused (see JobMonitor). Null or empty: all run.</summary>
     public List<string>? PausedJobs { get; set; }
+}
+
+/// <summary>How the connection to the SMTP server is secured.</summary>
+public enum SmtpSecurity
+{
+    /// <summary>STARTTLS on the submission port (587). The usual choice.</summary>
+    StartTls,
+    /// <summary>TLS from the first byte (port 465).</summary>
+    SslOnConnect,
+    /// <summary>No encryption. Only for a relay on the same network, and never with a password.</summary>
+    None,
 }

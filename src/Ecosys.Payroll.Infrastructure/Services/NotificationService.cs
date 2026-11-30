@@ -137,7 +137,7 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
                 subject = m.Subject, body = m.Body, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
                 attachments = m.AttachmentContent is null ? null : new[]
                 {
-                    new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },
+                    new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = m.AttachmentIsBase64 ? m.AttachmentContent : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },
                 },
             }),
         };

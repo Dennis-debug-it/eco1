@@ -7,6 +7,7 @@ public partial class PayrollDbContext
 {
     public const string InvoiceNumberSequence = "subscription_invoice_number";
     public const string TicketNumberSequence = "support_ticket_number";
+    public const string QuotationNumberSequence = "quotation_number";
 
     public DbSet<Plan> Plans => Set<Plan>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
@@ -26,12 +27,42 @@ public partial class PayrollDbContext
     public DbSet<MpesaTransaction> MpesaTransactions => Set<MpesaTransaction>();
     public DbSet<Domain.Organisation.RestoreRequest> RestoreRequests => Set<Domain.Organisation.RestoreRequest>();
     public DbSet<Domain.Identity.SupportTicketMessage> SupportTicketMessages => Set<Domain.Identity.SupportTicketMessage>();
+    public DbSet<Domain.Organisation.Lead> Leads => Set<Domain.Organisation.Lead>();
+    public DbSet<Domain.Organisation.LeadActivity> LeadActivities => Set<Domain.Organisation.LeadActivity>();
+    public DbSet<Domain.Organisation.Quotation> Quotations => Set<Domain.Organisation.Quotation>();
     public DbSet<Domain.Organisation.AnnouncementDismissal> AnnouncementDismissals => Set<Domain.Organisation.AnnouncementDismissal>();
 
     private void ConfigureBilling(ModelBuilder b)
     {
         b.HasSequence<long>(InvoiceNumberSequence).StartsAt(1001);
         b.HasSequence<long>(TicketNumberSequence).StartsAt(1001);
+        b.HasSequence<long>(QuotationNumberSequence).StartsAt(1001);
+        // The operator's sales pipeline: platform-level, not any organisation's records.
+        b.Entity<Domain.Organisation.Lead>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.Property(x => x.Email).HasConversion(encryptor.Converter());
+            e.Property(x => x.Phone).HasConversion(encryptor.Converter());
+            e.Property(x => x.EstimatedMonthlyValue).HasPrecision(18, 2);
+            e.HasIndex(x => new { x.Stage, x.NextFollowUpOn });
+            e.HasIndex(x => x.OwnerId);
+        });
+        b.Entity<Domain.Organisation.LeadActivity>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => new { x.LeadId, x.OccurredAt });
+            e.HasOne<Domain.Organisation.Lead>().WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<Domain.Organisation.Quotation>(e =>
+        {
+            e.HasQueryFilter(x => !x.IsDeleted);
+            e.HasIndex(x => new { x.Number, x.Revision }).IsUnique(); // a revision keeps its quotation's number
+            e.HasIndex(x => new { x.LeadId, x.Status });
+            e.Property(x => x.CustomerEmail).HasConversion(encryptor.Converter());
+            e.Property(x => x.Lines).HasColumnType("jsonb").HasConversion(JsonConverter(() => new List<Domain.Organisation.QuotationLine>()), JsonComparer<List<Domain.Organisation.QuotationLine>>());
+            e.Property(x => x.VatRate).HasPrecision(6, 4);
+            e.HasOne<Domain.Organisation.Lead>().WithMany().HasForeignKey(x => x.LeadId).OnDelete(DeleteBehavior.Restrict);
+        });
         TenantEntity<Domain.Identity.SupportTicket>(b, e => { e.HasIndex(x => x.Number).IsUnique(); e.HasIndex(x => new { x.Status, x.LastActivityAt }); e.HasIndex(x => x.AssignedToId); });
         TenantEntity<Domain.Identity.SupportTicketMessage>(b, e => e.HasIndex(x => x.TicketId));
 
@@ -108,6 +139,7 @@ public partial class PayrollDbContext
         {
             e.HasQueryFilter(x => !x.IsDeleted);
             e.Property(x => x.PausedJobs).HasColumnType("jsonb");
+            e.Property(x => x.SmtpPassword).HasConversion(encryptor.Converter());
         });
         TenantEntity<SubscriptionPayment>(b, e =>
         {
@@ -116,6 +148,10 @@ public partial class PayrollDbContext
             e.HasOne<SubscriptionInvoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
         });
     }
+
+    /// <summary>Next quotation number, e.g. Q-001001.</summary>
+    public async Task<string> NextQuotationNumberAsync(CancellationToken ct) =>
+        $"Q-{await Database.SqlQueryRaw<long>($"SELECT nextval('{QuotationNumberSequence}') AS \"Value\"").SingleAsync(ct):000000}";
 
     /// <summary>Next platform-wide ticket number, e.g. T-001001.</summary>
     public async Task<string> NextTicketNumberAsync(CancellationToken ct) =>
