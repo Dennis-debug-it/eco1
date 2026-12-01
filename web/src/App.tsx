@@ -22,6 +22,7 @@ import PerformancePage from './pages/Performance'
 import LearningPage from './pages/Learning'
 import ExitsPage from './pages/Exits'
 import RecruitmentPage from './pages/Recruitment'
+import VacanciesPage from './pages/Vacancies'
 import PeopleRecordsPage from './pages/PeopleRecords'
 import CasesPage from './pages/Cases'
 import ExpensesPage from './pages/Expenses'
@@ -157,7 +158,10 @@ export default function App() {
   // The customer menu: similar pages grouped under one icon each.
   const customerGroups: NavGroup[] = [
     { id: 'dashboard', label: 'Dashboard', icon: 'home', items: [{ to: '/', label: 'Dashboard', show: can(P.ReportsRead) }] },
-    { id: 'me', label: 'My workspace', icon: 'user', items: [{ to: '/self-service', label: 'My workspace', show: staff }] },
+    { id: 'me', label: 'My workspace', icon: 'user', items: [
+      { to: '/self-service', label: 'My workspace', show: staff },
+      { to: '/vacancies', label: 'Vacancies', show: staff && inPlan(Feature.Recruitment) },
+    ] },
     { id: 'people', label: 'People', icon: 'users', items: [
       { to: '/employees', label: 'Employees', show: can(P.EmployeesRead) },
       { to: '/organisation', label: 'Organisation', show: can(P.OrganisationManage) || can(P.EmployeesRead) },
@@ -257,6 +261,7 @@ export default function App() {
           <Route path="/whats-new" element={<WhatsNewPage />} />
           <Route path="/email-settings" element={<EmailSettingsPage />} />
           <Route path="/self-service" element={<SelfServicePage />} />
+          <Route path="/vacancies" element={<VacanciesPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/employees/:id" element={<EmployeeDetailPage />} />
           <Route path="/organisation" element={<OrganisationPage />} />

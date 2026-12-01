@@ -390,9 +390,20 @@ public class JobRequisition : LegalEntityScopedEntity
     public string? Description { get; set; }
     public DateOnly? ClosingDate { get; set; }
     public RequisitionStatus Status { get; set; } = RequisitionStatus.Draft;
-    /// <summary>Listed on the public careers page while Open and before the closing date. Salary is never published.</summary>
+    /// <summary>
+    /// Posted: listed while Open and before the closing date, where <see cref="Audience"/> says. Employees always see a
+    /// posted job on the internal vacancies board (if eligible); the public careers page only for the public audiences.
+    /// Salary is never published.
+    /// </summary>
     public bool IsPublished { get; set; }
     public DateTimeOffset? PublishedAt { get; set; }
+    public JobAudience Audience { get; set; } = JobAudience.Public;
+    /// <summary>For <see cref="JobAudience.InternalFirst"/>: the first day the job appears on the public careers page.</summary>
+    public DateOnly? PublicFrom { get; set; }
+    /// <summary>Employees of these legal entities may see and apply internally. Empty: every legal entity in the organisation.</summary>
+    public List<Guid> InternalLegalEntityIds { get; set; } = [];
+    /// <summary>Internal applicants need at least this many whole months in their current job title (or since hire).</summary>
+    public int? MinimumMonthsInPost { get; set; }
     public Guid RequestedBy { get; set; }
     public Guid? ApprovedBy { get; set; }
     /// <summary>
@@ -400,6 +411,17 @@ public class JobRequisition : LegalEntityScopedEntity
     /// interviews, gives feedback and moves candidates, without HR's recruitment permission. Never sees the salary range.
     /// </summary>
     public Guid? HiringManagerEmployeeId { get; set; }
+}
+
+/// <summary>Who a posted job is advertised to.</summary>
+public enum JobAudience
+{
+    /// <summary>The public careers page, and the internal vacancies board.</summary>
+    Public,
+    /// <summary>Only the internal vacancies board.</summary>
+    Internal,
+    /// <summary>The internal board now; the public careers page too from <see cref="JobRequisition.PublicFrom"/>.</summary>
+    InternalFirst,
 }
 
 public enum ApplicationStage { Applied, Screening, Interview, Offer, Hired, Rejected, Withdrawn }
@@ -425,7 +447,15 @@ public class JobApplication : LegalEntityScopedEntity
     public string? RejectionReason { get; set; }
     public Guid? HiredEmployeeId { get; set; }
     public bool ConsentToRetain { get; set; }
+    /// <summary>Set when a current employee applied from the internal vacancies board: their own record, so nothing is retyped.</summary>
+    public Guid? EmployeeId { get; set; }
+    public bool IsInternal => EmployeeId is not null;
+    /// <summary>Filled for HR's view of an internal applicant; not stored.</summary>
+    public InternalApplicant? InternalApplicant { get; set; }
 }
+
+/// <summary>An internal applicant as they are now. <see cref="SameCompany"/>: hiring moves them, rather than opening a new employment.</summary>
+public sealed record InternalApplicant(Guid EmployeeId, string EmployeeNumber, string? JobTitle, string? Department, string? Company, bool SameCompany, DateOnly InPostSince);
 
 /// <summary>
 /// The company's offer letter wording, with {placeholders} filled from the offer. One per legal entity, created from

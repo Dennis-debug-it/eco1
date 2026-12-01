@@ -29,6 +29,9 @@ public sealed class HrOperationsService(PayrollDbContext db, ITenantContext tena
         var reqn = await db.JobRequisitions.FirstAsync(r => r.Id == app.JobRequisitionId, ct);
         if (app.Stage != ApplicationStage.Offer || app.OfferStatus != "Accepted") throw new InvalidStateException("Only an applicant who has accepted an offer can be hired.");
         if (app.OfferBasic is not { } basic || app.OfferStartDate is not { } start) throw new InvalidStateException("The offer needs a salary and start date.");
+        // An employee who applied internally for a job in their own company moves into it: same record, no second employee.
+        if (app.EmployeeId is { } current && await db.Employees.FirstOrDefaultAsync(e => e.Id == current && e.TerminationDate == null, ct) is { } mover && mover.LegalEntityId == reqn.LegalEntityId)
+            return await MoveInternallyAsync(app, reqn, mover, basic, start, req, ct);
         if (await db.Employees.AnyAsync(e => e.LegalEntityId == reqn.LegalEntityId && e.EmployeeNumber == req.EmployeeNumber, ct)) throw new DomainException($"Employee number {req.EmployeeNumber} already exists.", "DUPLICATE");
         if (!await db.PayrollGroups.AnyAsync(g => g.Id == req.PayrollGroupId && g.LegalEntityId == reqn.LegalEntityId, ct)) throw new DomainException("Payroll group not found.", "VALIDATION");
         await plan.EnsureCanAddEmployeesAsync(1, ct);
@@ -52,7 +55,65 @@ public sealed class HrOperationsService(PayrollDbContext db, ITenantContext tena
         var hired = await db.JobApplications.CountAsync(a => a.JobRequisitionId == reqn.Id && a.Stage == ApplicationStage.Hired, ct) + 1;
         if (hired >= reqn.Openings) reqn.Status = RequisitionStatus.Filled;
         await offers.FileWithEmployeeAsync(app.Id, emp.Id, ct); // the accepted offer letter joins the employee's documents
-        audit.Record("recruitment.hired", nameof(JobApplication), app.Id, new { emp.EmployeeNumber, reqn.Reference, start }, reqn.LegalEntityId);
+        // An internal applicant from another company in the group starts a new employment here; the old one is ended by
+        // a separation there, which HR is reminded of (the audit row names the previous record).
+        audit.Record("recruitment.hired", nameof(JobApplication), app.Id, new { emp.EmployeeNumber, reqn.Reference, start, transferFromEmployeeId = app.EmployeeId }, reqn.LegalEntityId);
+        await db.SaveChangesAsync(ct);
+        return emp;
+    }
+
+    /// <summary>
+    /// An internal applicant's move within their company: the new job, department and position from the start date, a new
+    /// employment record and an effective-dated salary at the offered basic (existing allowances carry over for HR to review).
+    /// </summary>
+    private async Task<Employee> MoveInternallyAsync(JobApplication app, JobRequisition reqn, Employee emp, decimal basic, DateOnly start, HireRequest req, CancellationToken ct)
+    {
+        // The employee record holds their job today (departments, cost centres and reports read it), so the move is
+        // recorded once it has started; until then they keep their current job.
+        if (start > BusinessClock.Today())
+            throw new InvalidStateException($"Record the move on or after its start date ({start:d MMM yyyy}). Until then the employee keeps their current job.");
+        var finalisedThrough = await db.PayrollRuns.Where(r => r.LegalEntityId == emp.LegalEntityId && r.Status == PayrollRunStatus.Finalised)
+            .Join(db.PayrollPeriods, r => r.PayrollPeriodId, p => p.Id, (r, p) => p.PeriodEnd).OrderByDescending(d => d).FirstOrDefaultAsync(ct);
+        if (finalisedThrough != default && start <= finalisedThrough)
+            throw new InvalidStateException($"Payroll is finalised through {finalisedThrough:yyyy-MM-dd}; agree a start date after that for the move.");
+        if (req.ReportingManagerId is { } rm && (rm == emp.Id || !await db.Employees.AnyAsync(e => e.Id == rm && e.TerminationDate == null, ct)))
+            throw new DomainException("Choose a current employee, other than the mover, as the new line manager.", "VALIDATION");
+        var entity = await db.LegalEntities.FirstAsync(l => l.Id == emp.LegalEntityId, ct);
+        var before = new { emp.JobTitle, emp.DepartmentId, emp.PositionId, emp.ReportingManagerId };
+
+        var history = await db.EmploymentRecords.Where(r => r.EmployeeId == emp.Id && r.EffectiveTo == null).ToListAsync(ct);
+        if (history.Any(r => r.EffectiveFrom >= start)) throw new InvalidStateException("The employee already has a change on or after the start date.");
+        foreach (var r in history) r.EffectiveTo = start.AddDays(-1);
+        emp.JobTitle = app.OfferJobTitle ?? reqn.Title;
+        emp.DepartmentId = req.DepartmentId ?? reqn.DepartmentId ?? emp.DepartmentId;
+        emp.BranchId = req.BranchId ?? reqn.BranchId ?? emp.BranchId;
+        emp.CostCentreId = req.CostCentreId ?? emp.CostCentreId;
+        emp.PositionId = reqn.PositionId ?? emp.PositionId;
+        emp.ReportingManagerId = req.ReportingManagerId ?? emp.ReportingManagerId;
+        db.EmploymentRecords.Add(new EmploymentRecord
+        {
+            LegalEntityId = emp.LegalEntityId, EmployeeId = emp.Id, EffectiveFrom = start, EmploymentType = emp.EmploymentType, Status = emp.Status, JobTitle = emp.JobTitle,
+            DepartmentId = emp.DepartmentId, BranchId = emp.BranchId, CostCentreId = emp.CostCentreId, PayrollGroupId = emp.PayrollGroupId, ChangeReason = $"Internal move via {reqn.Reference}",
+        });
+
+        var pay = await db.EmployeeSalaryAssignments.Include(a => a.Lines).Where(a => a.EmployeeId == emp.Id && a.EffectiveTo == null).OrderByDescending(a => a.EffectiveFrom).FirstOrDefaultAsync(ct);
+        if (pay is not null && pay.EffectiveFrom >= start) throw new InvalidStateException("The employee already has a salary change on or after the start date.");
+        if (pay is not null) pay.EffectiveTo = start.AddDays(-1);
+        var next = new EmployeeSalaryAssignment
+        {
+            LegalEntityId = emp.LegalEntityId, EmployeeId = emp.Id, SalaryStructureId = pay?.SalaryStructureId, CurrencyCode = pay?.CurrencyCode ?? entity.CurrencyCode,
+            EffectiveFrom = start, ChangeReason = $"Internal move via {reqn.Reference}", ApprovedBy = tenant.UserId,
+        };
+        PayBasisRules.Apply(next, PayBasis.Monthly, basic, null, entity); // the offer is a monthly salary
+        foreach (var l in pay?.Lines ?? []) next.Lines.Add(new EmployeeSalaryAssignmentLine { TenantId = emp.TenantId, EmployeeSalaryAssignmentId = next.Id, SalaryComponentId = l.SalaryComponentId, Method = l.Method, Amount = l.Amount, Rate = l.Rate });
+        db.EmployeeSalaryAssignments.Add(next);
+
+        app.Stage = ApplicationStage.Hired; app.HiredEmployeeId = emp.Id;
+        var hired = await db.JobApplications.CountAsync(a => a.JobRequisitionId == reqn.Id && a.Stage == ApplicationStage.Hired, ct) + 1;
+        if (hired >= reqn.Openings) reqn.Status = RequisitionStatus.Filled;
+        await offers.FileWithEmployeeAsync(app.Id, emp.Id, ct);
+        audit.Record("recruitment.moved_internally", nameof(JobApplication), app.Id,
+            new { emp.EmployeeNumber, reqn.Reference, start, before, after = new { emp.JobTitle, emp.DepartmentId, emp.PositionId, emp.ReportingManagerId } }, reqn.LegalEntityId);
         await db.SaveChangesAsync(ct);
         return emp;
     }

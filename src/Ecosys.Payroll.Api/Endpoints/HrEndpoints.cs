@@ -15,7 +15,9 @@ namespace Ecosys.Payroll.Api.Endpoints;
 
 public sealed record StageBody(ApplicationStage Stage, string? Reason);
 public sealed record RequisitionStatusBody(RequisitionStatus Status);
-public sealed record PostingBody(bool Published, string? Description, DateOnly? ClosingDate, Guid? BranchId);
+/// <param name="Audience">Null keeps the current audience (older clients send none).</param>
+public sealed record PostingBody(bool Published, string? Description, DateOnly? ClosingDate, Guid? BranchId,
+    JobAudience? Audience = null, DateOnly? PublicFrom = null, List<Guid>? InternalLegalEntityIds = null, int? MinimumMonthsInPost = null);
 public sealed record InterviewBody(DateTimeOffset ScheduledAt, List<string>? Panel, int? Score, string? Recommendation, string? Notes,
     int? DurationMinutes = null, string? Location = null, string? MeetingLink = null, List<Guid>? PanelEmployeeIds = null);
 public sealed record InterviewFeedbackBody(int? Score, string? Recommendation, string? Notes);
@@ -169,6 +171,28 @@ public static class HrEndpoints
         if (closingDate is { } c && c < BusinessClock.Today()) throw new DomainException("The closing date has already passed.", "VALIDATION");
     }
 
+    /// <summary>
+    /// Checks who a job is advertised to. Internal-first needs the day it goes public (not in the past); the legal entities
+    /// whose staff may apply must be the organisation's own; a minimum time in post is 1 to 120 months.
+    /// </summary>
+    private static async Task<(DateOnly? PublicFrom, List<Guid> Entities, int? Months)> ValidateAudienceAsync(PayrollDbContext db, JobAudience audience, DateOnly? publicFrom,
+        List<Guid>? entities, int? months, CancellationToken ct)
+    {
+        if (!Enum.IsDefined(audience)) throw new DomainException("Choose who sees the job.", "VALIDATION");
+        if (audience == JobAudience.InternalFirst)
+        {
+            if (publicFrom is not { } from) throw new DomainException("Choose the day the job also goes on the public careers page.", "VALIDATION");
+            if (from < BusinessClock.Today()) throw new DomainException("The public date has already passed. Post it publicly instead.", "VALIDATION");
+        }
+        else publicFrom = null;
+        var ids = (entities ?? []).Distinct().ToList();
+        if (ids.Count > 0 && await db.LegalEntities.CountAsync(l => ids.Contains(l.Id), ct) != ids.Count)
+            throw new DomainException("Choose companies from this organisation.", "VALIDATION");
+        if (months is <= 0) months = null;
+        if (months > 120) throw new DomainException("Minimum time in post is at most 120 months.", "VALIDATION");
+        return (publicFrom, ids, months);
+    }
+
     // =====================================================================================
     private static void MapRecruitment(RouteGroupBuilder api)
     {
@@ -194,6 +218,7 @@ public static class HrEndpoints
             if (body.DepartmentId is { } d && !await db.Departments.AnyAsync(x => x.Id == d && x.LegalEntityId == body.LegalEntityId, ct)) throw new DomainException("Department is not valid for this legal entity.", "VALIDATION");
             if (body.BranchId is { } br && !await db.Branches.AnyAsync(x => x.Id == br && x.LegalEntityId == body.LegalEntityId, ct)) throw new DomainException("Branch is not valid for this legal entity.", "VALIDATION");
             ValidatePosting(body.IsPublished, body.Description, body.ClosingDate);
+            (body.PublicFrom, body.InternalLegalEntityIds, body.MinimumMonthsInPost) = await ValidateAudienceAsync(db, body.Audience, body.PublicFrom, body.InternalLegalEntityIds, body.MinimumMonthsInPost, ct);
             // The hiring manager owns the hire; without one, the department's manager does.
             if (body.HiringManagerEmployeeId is { } hm)
             {
@@ -213,7 +238,7 @@ public static class HrEndpoints
             body.Id = Guid.NewGuid(); body.TenantId = ctx.RequireTenant(); body.Reference = $"REQ-{DateTime.UtcNow:yyyy}-{count:D3}"; body.Status = RequisitionStatus.PendingApproval; body.RequestedBy = ctx.RequireUser();
             body.Description = body.Description?.Trim(); body.PublishedAt = body.IsPublished ? DateTimeOffset.UtcNow : null; // listed once approved
             db.JobRequisitions.Add(body);
-            audit.Record("recruitment.requisition.created", nameof(JobRequisition), body.Id, new { body.Reference, body.Title, body.Openings, body.IsPublished, body.HiringManagerEmployeeId }, body.LegalEntityId);
+            audit.Record("recruitment.requisition.created", nameof(JobRequisition), body.Id, new { body.Reference, body.Title, body.Openings, body.IsPublished, body.Audience, body.PublicFrom, body.HiringManagerEmployeeId }, body.LegalEntityId);
             await NotifyHiringManagerAsync(db, notify, body, ct);
             await db.SaveChangesAsync(ct);
             return Results.Created($"/api/payroll/recruitment/requisitions/{body.Id}", body);
@@ -255,12 +280,17 @@ public static class HrEndpoints
             if (body.Published && r.Status is RequisitionStatus.Cancelled or RequisitionStatus.Filled) throw new InvalidStateException($"A {r.Status.ToString().ToLowerInvariant()} requisition can't be posted.");
             ValidatePosting(body.Published, body.Description, body.ClosingDate);
             if (body.BranchId is { } br && !await db.Branches.AnyAsync(x => x.Id == br && x.LegalEntityId == r.LegalEntityId, ct)) throw new DomainException("Branch is not valid for this legal entity.", "VALIDATION");
+            var audience = body.Audience ?? r.Audience;
+            var (publicFrom, entities, months) = body.Audience is null ? (r.PublicFrom, r.InternalLegalEntityIds, r.MinimumMonthsInPost)
+                : await ValidateAudienceAsync(db, audience, body.PublicFrom, body.InternalLegalEntityIds, body.MinimumMonthsInPost, ct);
             r.Description = body.Description?.Trim();
             r.ClosingDate = body.ClosingDate;
             r.BranchId = body.BranchId;
+            r.Audience = audience; r.PublicFrom = publicFrom; r.InternalLegalEntityIds = entities; r.MinimumMonthsInPost = months;
             if (body.Published && !r.IsPublished) r.PublishedAt = DateTimeOffset.UtcNow;
             r.IsPublished = body.Published;
-            audit.Record(body.Published ? "recruitment.requisition.posted" : "recruitment.requisition.unposted", nameof(JobRequisition), id, new { r.Reference, r.ClosingDate }, r.LegalEntityId);
+            audit.Record(body.Published ? "recruitment.requisition.posted" : "recruitment.requisition.unposted", nameof(JobRequisition), id,
+                new { r.Reference, r.ClosingDate, r.Audience, r.PublicFrom, r.InternalLegalEntityIds, r.MinimumMonthsInPost }, r.LegalEntityId);
             await db.SaveChangesAsync(ct);
             return Results.Ok(r);
         });
@@ -305,7 +335,18 @@ public static class HrEndpoints
         g.MapGet("/requisitions/{id:guid}/applications", async (Guid id, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
         {
             await Hiring.RequireHrOrHiringManagerAsync(ctx, db, id, ct);
+            var r = await db.JobRequisitions.AsNoTracking().FirstAsync(x => x.Id == id, ct);
             var apps = await db.JobApplications.AsNoTracking().Where(a => a.JobRequisitionId == id).OrderBy(a => a.CreatedAt).ToListAsync(ct);
+            // Internal applicants: who they are now, so HR needn't look them up (no pay).
+            var staffIds = apps.Where(a => a.EmployeeId != null).Select(a => a.EmployeeId!.Value).ToList();
+            var staff = await db.Employees.AsNoTracking().Where(e => staffIds.Contains(e.Id)).ToListAsync(ct);
+            var deptIds = staff.Where(e => e.DepartmentId != null).Select(e => e.DepartmentId!.Value).ToList();
+            var depts = await db.Departments.Where(d => deptIds.Contains(d.Id)).ToDictionaryAsync(d => d.Id, d => d.Name, ct);
+            var entities = await db.LegalEntities.ToDictionaryAsync(l => l.Id, l => l.Name, ct);
+            foreach (var a in apps)
+                if (staff.FirstOrDefault(e => e.Id == a.EmployeeId) is { } e)
+                    a.InternalApplicant = new InternalApplicant(e.Id, e.EmployeeNumber, e.JobTitle, e.DepartmentId is { } d ? depts.GetValueOrDefault(d) : null,
+                        entities.GetValueOrDefault(e.LegalEntityId), e.LegalEntityId == r.LegalEntityId, await InternalVacancyEndpoints.InPostSinceAsync(db, e, ct));
             return Results.Ok(apps.Select(a => Hiring.View(ctx, a)));
         });
         g.MapPost("/requisitions/{id:guid}/applications", async (Guid id, HttpRequest http, ITenantContext ctx, PayrollDbContext db, FileStore files, AuditService audit, CancellationToken ct) =>

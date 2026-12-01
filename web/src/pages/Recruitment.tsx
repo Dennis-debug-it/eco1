@@ -7,12 +7,42 @@ import { Badge, Empty, ErrorBox, Field, FileLink, Loading, Modal, PageHead, Reas
 import { OfferLetterPanel, OfferTemplateEditor } from '../components/OfferLetter'
 import { CandidateEmailDialog, CandidateEmailTemplates, InterviewFeedback, InterviewList, ScheduleInterview, type EmailKind, type Interview } from '../components/Hiring'
 
-type Req = { id: string; legalEntityId: string; reference: string; title: string; positionId?: string; departmentId?: string; branchId?: string; openings: number; salaryMin?: number; salaryMax?: number; employmentType: string; justification?: string; description?: string; status: string; closingDate?: string; requestedBy: string; isPublished: boolean; publishedAt?: string; hiringManagerEmployeeId?: string }
-type App = { id: string; firstName: string; lastName: string; email: string; phone?: string; source?: string; coverNote?: string; stage: string; cvFileId?: string; interviews: Interview[]; offerBasic?: number; offerStartDate?: string; offerJobTitle?: string; offerStatus?: string; rejectionReason?: string; hiredEmployeeId?: string }
+type Req = { id: string; legalEntityId: string; reference: string; title: string; positionId?: string; departmentId?: string; branchId?: string; openings: number; salaryMin?: number; salaryMax?: number; employmentType: string; justification?: string; description?: string; status: string; closingDate?: string; requestedBy: string; isPublished: boolean; publishedAt?: string; hiringManagerEmployeeId?: string; audience?: Audience; publicFrom?: string; internalLegalEntityIds?: string[]; minimumMonthsInPost?: number }
+type Audience = 'Public' | 'Internal' | 'InternalFirst'
+type InternalApplicant = { employeeId: string; employeeNumber: string; jobTitle?: string; department?: string; company?: string; sameCompany: boolean; inPostSince: string }
+type App = { id: string; firstName: string; lastName: string; email: string; phone?: string; source?: string; coverNote?: string; stage: string; cvFileId?: string; interviews: Interview[]; offerBasic?: number; offerStartDate?: string; offerJobTitle?: string; offerStatus?: string; rejectionReason?: string; hiredEmployeeId?: string; employeeId?: string; isInternal?: boolean; internalApplicant?: InternalApplicant }
 const stages = ['Applied', 'Screening', 'Interview', 'Offer', 'Hired', 'Rejected']
 
-/** Shown on the public careers page: posted, open and not past its closing date. */
+/** Listed somewhere (the internal board at least): posted, open and not past its closing date. */
 const isLive = (r: Req) => r.isPublished && r.status === 'Open' && (!r.closingDate || r.closingDate >= isoDate())
+/** On the public careers page today. */
+const onPublicPage = (r: Req) => isLive(r) && ((r.audience ?? 'Public') === 'Public' || (r.audience === 'InternalFirst' && !!r.publicFrom && r.publicFrom <= isoDate()))
+const audienceLabel = (r: Req) => r.audience === 'Internal' ? 'Staff only' : r.audience === 'InternalFirst' ? `Staff first, public from ${fmt.date(r.publicFrom!)}` : 'Public and staff'
+
+type AudienceValue = { audience: Audience; publicFrom: string; internalLegalEntityIds: string[]; minimumMonthsInPost: string }
+const audienceOf = (r?: Req): AudienceValue => ({ audience: r?.audience ?? 'Public', publicFrom: r?.publicFrom ?? '', internalLegalEntityIds: r?.internalLegalEntityIds ?? [], minimumMonthsInPost: r?.minimumMonthsInPost ? String(r.minimumMonthsInPost) : '' })
+const audienceBody = (v: AudienceValue) => ({ audience: v.audience, publicFrom: v.audience === 'InternalFirst' ? v.publicFrom || null : null, internalLegalEntityIds: v.internalLegalEntityIds, minimumMonthsInPost: v.minimumMonthsInPost ? Number(v.minimumMonthsInPost) : null })
+const audienceReady = (v: AudienceValue) => v.audience !== 'InternalFirst' || !!v.publicFrom
+
+/** Who sees a posted job, and which employees may apply for it internally. */
+function AudienceFields({ value: v, onChange }: { value: AudienceValue; onChange: (v: AudienceValue) => void }) {
+  const les = useLegalEntities()
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <h3 style={{ marginTop: 0 }}>Who sees it</h3>
+      {([['Public', 'Public careers page and staff', 'Anyone can apply; employees also see it under Vacancies.'],
+        ['Internal', 'Staff only', 'Only employees see it, under Vacancies. Not on the public careers page.'],
+        ['InternalFirst', 'Staff first, then public', 'Employees see it now; it also goes on the public careers page from a date you choose.']] as const).map(([value, label, hint]) =>
+        <label key={value} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8, cursor: 'pointer' }}><input type="radio" name="audience" style={{ width: 'auto', marginTop: 3 }} checked={v.audience === value} onChange={() => onChange({ ...v, audience: value })} /><span><b>{label}</b><span className="small muted" style={{ display: 'block' }}>{hint}</span></span></label>)}
+      <div className="form-grid">
+        {v.audience === 'InternalFirst' && <Field label="On the public page from *"><input type="date" min={isoDate()} value={v.publicFrom} onChange={e => onChange({ ...v, publicFrom: e.target.value })} /></Field>}
+        <Field label="Minimum months in current role (staff)"><input type="number" min={0} max={120} value={v.minimumMonthsInPost} onChange={e => onChange({ ...v, minimumMonthsInPost: e.target.value })} placeholder="No minimum" /></Field>
+      </div>
+      {les.data && les.data.length > 1 && <><div className="small" style={{ margin: '6px 0' }}>Staff of these companies may apply (none ticked: every company)</div>
+        {les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={v.internalLegalEntityIds.includes(l.id)} onChange={e => onChange({ ...v, internalLegalEntityIds: e.target.checked ? [...v.internalLegalEntityIds, l.id] : v.internalLegalEntityIds.filter(x => x !== l.id) })} /> {l.name}</label>)}</>}
+    </div>
+  )
+}
 const careersUrl = (slug: string, jobId?: string) => `${window.location.origin}/careers/${slug}${jobId ? `/jobs/${jobId}` : ''}`
 
 export default function RecruitmentPage() {
@@ -86,7 +116,7 @@ function Pipeline() {
         <ErrorBox error={q.error ?? approve.error} />
         {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No requisitions.</Empty> : <table><thead><tr><th>Reference</th><th>Title</th><th>Hiring manager</th><th className="num">Openings</th><th>Salary range</th><th>Pipeline</th><th>Status</th><th /></tr></thead>
           <tbody>{q.data.map(({ requisition: r, pipeline, hiringManager }) => <tr key={r.id} className="clickable" onClick={() => setSel(r.id)} style={r.id === current?.id ? { fontWeight: 600 } : undefined}><td className="mono">{r.reference}</td><td>{r.title}{r.justification?.startsWith('[Over budget') && <div><Badge status="Warning">Over headcount budget</Badge></div>}</td><td>{hiringManager ?? <span className="muted">—</span>}</td><td className="num">{r.openings}</td><td>{r.salaryMin || r.salaryMax ? `${fmt.int(r.salaryMin)} – ${fmt.int(r.salaryMax)}` : '—'}</td>
-            <td className="small">{stages.filter(s => pipeline[s]).map(s => `${s} ${pipeline[s]}`).join(' · ') || '—'}</td><td><Badge status={r.status === 'Open' ? 'Open' : r.status === 'Filled' ? 'Active' : r.status === 'PendingApproval' ? 'Pending' : 'neutral'}>{r.status}</Badge>{r.isPublished && <div className="small muted" style={{ marginTop: 2 }}>{isLive(r) ? 'On careers page' : r.status === 'PendingApproval' ? 'Posts when approved' : 'Posted, not showing'}</div>}</td>
+            <td className="small">{stages.filter(s => pipeline[s]).map(s => `${s} ${pipeline[s]}`).join(' · ') || '—'}</td><td><Badge status={r.status === 'Open' ? 'Open' : r.status === 'Filled' ? 'Active' : r.status === 'PendingApproval' ? 'Pending' : 'neutral'}>{r.status}</Badge>{r.isPublished && <div className="small muted" style={{ marginTop: 2 }}>{isLive(r) ? audienceLabel(r) : r.status === 'PendingApproval' ? 'Posts when approved' : 'Posted, not showing'}</div>}</td>
             <td>{r.status === 'PendingApproval' && can(P.PayrollApprove) && r.requestedBy !== user?.id && <button className="btn sm primary" onClick={e => { e.stopPropagation(); approve.mutate(r.id) }}>Approve</button>}</td></tr>)}</tbody></table>}
       </div>
       {current && <Applicants req={current} />}
@@ -99,7 +129,8 @@ function NewRequisition({ onClose }: { onClose: () => void }) {
   const les = useLegalEntities(); const depts = useDepartments(); const branches = useBranches(); const emps = useEmployeeOptions()
   const positions = useQuery({ queryKey: ['positions'], queryFn: () => api.get<{ id: string; code: string; title: string; vacancies: number }[]>('/api/payroll/positions') })
   const [f, setF] = useState({ title: '', positionId: '', departmentId: '', branchId: '', openings: 1, salaryMin: '', salaryMax: '', employmentType: 'Permanent', justification: '', description: '', closingDate: '', isPublished: false, hiringManagerEmployeeId: '' })
-  const m = useMutation({ mutationFn: () => api.post('/api/payroll/recruitment/requisitions', { ...f, legalEntityId: les.data?.[0]?.id, hiringManagerEmployeeId: f.hiringManagerEmployeeId || null, positionId: f.positionId || null, departmentId: f.departmentId || null, branchId: f.branchId || null, closingDate: f.closingDate || null, salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null }), onSuccess: onClose })
+  const [aud, setAud] = useState(audienceOf())
+  const m = useMutation({ mutationFn: () => api.post('/api/payroll/recruitment/requisitions', { ...f, ...audienceBody(aud), legalEntityId: les.data?.[0]?.id, hiringManagerEmployeeId: f.hiringManagerEmployeeId || null, positionId: f.positionId || null, departmentId: f.departmentId || null, branchId: f.branchId || null, closingDate: f.closingDate || null, salaryMin: f.salaryMin ? Number(f.salaryMin) : null, salaryMax: f.salaryMax ? Number(f.salaryMax) : null }), onSuccess: onClose })
   return (
     <Modal title="New requisition" onClose={onClose}>
       <ErrorBox error={m.error} />
@@ -116,11 +147,12 @@ function NewRequisition({ onClose }: { onClose: () => void }) {
         <Field label="Closing date"><input type="date" min={isoDate()} value={f.closingDate} onChange={e => setF({ ...f, closingDate: e.target.value })} /></Field>
       </div>
       <Field label="Justification (internal)"><textarea rows={2} value={f.justification} onChange={e => setF({ ...f, justification: e.target.value })} /></Field>
-      <Field label={f.isPublished ? 'Job description * (shown on the careers page)' : 'Job description (shown on the careers page if posted)'}><textarea rows={6} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
-      <label className="field inline"><input type="checkbox" checked={f.isPublished} onChange={e => setF({ ...f, isPublished: e.target.checked })} /> Post on the careers page once approved</label>
-      <p className="small muted">The salary range and justification are never shown publicly.</p>
+      <Field label={f.isPublished ? 'Job description * (shown with the job)' : 'Job description (shown with the job if posted)'}><textarea rows={6} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
+      <label className="field inline"><input type="checkbox" checked={f.isPublished} onChange={e => setF({ ...f, isPublished: e.target.checked })} /> Post the job once approved</label>
+      {f.isPublished && <AudienceFields value={aud} onChange={setAud} />}
+      <p className="small muted">The justification is never shown. The salary range is never shown publicly, and to staff only if they can see salaries.</p>
       <p className="small muted">The requisition needs approval from a budget holder (payroll approver) other than you.</p>
-      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!f.title || (f.isPublished && !f.description.trim()) || m.isPending} onClick={() => m.mutate()}>Submit for approval</button></div>
+      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!f.title || (f.isPublished && (!f.description.trim() || !audienceReady(aud))) || m.isPending} onClick={() => m.mutate()}>Submit for approval</button></div>
     </Modal>
   )
 }
@@ -137,11 +169,11 @@ function Applicants({ req }: { req: Req }) {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['applications', req.id] }); qc.invalidateQueries({ queryKey: ['requisitions'] }); qc.invalidateQueries({ queryKey: ['my-hiring'] }) }
   return (
     <div className="card" style={{ gridColumn: '1 / -1' }}>
-      <div className="toolbar"><h2 style={{ margin: 0 }}>Applicants — {req.title} <span className="muted small mono">{req.reference}</span></h2><span style={{ flex: 1 }} />{hr && <button className="btn" onClick={() => setManager(true)}>Hiring manager</button>}{hr && !['Cancelled', 'Filled'].includes(req.status) && <button className="btn" onClick={() => setPosting(true)}>{req.isPublished ? 'Careers page posting' : 'Post on careers page'}</button>}{hr && req.status === 'Open' && <button className="btn" onClick={() => setAdd(true)}>Add applicant</button>}</div>
+      <div className="toolbar"><h2 style={{ margin: 0 }}>Applicants — {req.title} <span className="muted small mono">{req.reference}</span></h2><span style={{ flex: 1 }} />{hr && <button className="btn" onClick={() => setManager(true)}>Hiring manager</button>}{hr && !['Cancelled', 'Filled'].includes(req.status) && <button className="btn" onClick={() => setPosting(true)}>{req.isPublished ? 'Job posting' : 'Post the job'}</button>}{hr && req.status === 'Open' && <button className="btn" onClick={() => setAdd(true)}>Add applicant</button>}</div>
       {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No applicants yet.</Empty> : (
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${stages.length}, minmax(140px, 1fr))`, gap: 8, overflowX: 'auto' }}>
           {stages.map(s => <div key={s}><h3>{s} ({q.data!.filter(a => a.stage === s).length})</h3>
-            {q.data!.filter(a => a.stage === s).map(a => <div key={a.id} className="card" style={{ padding: 10, marginBottom: 6, cursor: 'pointer' }} onClick={() => setOpen(a)}><b>{a.firstName} {a.lastName}</b><div className="muted small">{a.source ?? '—'}{a.interviews.length > 0 && ` · ${a.interviews.length} interview(s)`}</div>{a.offerStatus && <Badge status={a.offerStatus === 'Accepted' ? 'Active' : a.offerStatus === 'Declined' ? 'Error' : 'Pending'}>Offer {a.offerStatus}</Badge>}</div>)}
+            {q.data!.filter(a => a.stage === s).map(a => <div key={a.id} className="card" style={{ padding: 10, marginBottom: 6, cursor: 'pointer' }} onClick={() => setOpen(a)}><b>{a.firstName} {a.lastName}</b>{a.isInternal && <> <Badge status="Open">Internal</Badge></>}<div className="muted small">{a.internalApplicant ? `${a.internalApplicant.jobTitle ?? 'Employee'}${a.internalApplicant.sameCompany ? '' : ` · ${a.internalApplicant.company}`}` : a.source ?? '—'}{a.interviews.length > 0 && ` · ${a.interviews.length} interview(s)`}</div>{a.offerStatus && <Badge status={a.offerStatus === 'Accepted' ? 'Active' : a.offerStatus === 'Declined' ? 'Error' : 'Pending'}>Offer {a.offerStatus}</Badge>}</div>)}
           </div>)}
         </div>)}
       {open && <ApplicantDialog a={open} req={req} onClose={() => { setOpen(null); refresh() }} />}
@@ -170,31 +202,33 @@ function PostingDialog({ req, onClose }: { req: Req; onClose: () => void }) {
   const { user } = useAuth()
   const branches = useBranches(req.legalEntityId)
   const [f, setF] = useState({ published: req.isPublished || !req.publishedAt, description: req.description ?? '', closingDate: req.closingDate ?? '', branchId: req.branchId ?? '' })
+  const [aud, setAud] = useState(audienceOf(req))
   const [copied, setCopied] = useState('')
   const [saved, setSaved] = useState<Req | null>(null)
-  const m = useMutation({ mutationFn: () => api.post<Req>(`/api/payroll/recruitment/requisitions/${req.id}/posting`, { ...f, closingDate: f.closingDate || null, branchId: f.branchId || null }),
-    onSuccess: r => { if (isLive(r)) setSaved(r); else onClose() } }) // stay open to share a job that just went live
+  const m = useMutation({ mutationFn: () => api.post<Req>(`/api/payroll/recruitment/requisitions/${req.id}/posting`, { ...f, ...audienceBody(aud), closingDate: f.closingDate || null, branchId: f.branchId || null }),
+    onSuccess: r => { if (onPublicPage(r)) setSaved(r); else onClose() } }) // stay open to share a job that just went live
   const current = saved ?? req
   const slug = user?.tenantSlug
   const copy = async (url: string) => { try { await navigator.clipboard.writeText(url); setCopied(url) } catch { setCopied('') } }
   return (
-    <Modal title={`Careers page — ${req.title}`} onClose={onClose} width={680}>
+    <Modal title={`Job posting — ${req.title}`} onClose={onClose} width={680}>
       <ErrorBox error={m.error} />
       {saved && <div className="alert ok">Posted. Candidates can apply now — share the link below.</div>}
-      <label className="field inline"><input type="checkbox" checked={f.published} onChange={e => setF({ ...f, published: e.target.checked })} /> Show this job on the careers page</label>
-      <p className="small muted">{req.status === 'Open' ? 'It appears while the requisition is open and until the closing date.' : req.status === 'PendingApproval' ? 'It appears once the requisition is approved.' : `It appears only while the requisition is open (now ${req.status}).`} Candidates apply without an account; applications arrive here at “Applied”. The salary range and justification are never shown.</p>
+      <label className="field inline"><input type="checkbox" checked={f.published} onChange={e => setF({ ...f, published: e.target.checked })} /> Post this job</label>
+      <p className="small muted">{req.status === 'Open' ? 'It appears while the requisition is open and until the closing date.' : req.status === 'PendingApproval' ? 'It appears once the requisition is approved.' : `It appears only while the requisition is open (now ${req.status}).`} Applications arrive here at “Applied”, and employees' applications carry an Internal badge. The justification is never shown, and the salary range only to staff who can see salaries.</p>
+      {f.published && <AudienceFields value={aud} onChange={setAud} />}
       <div className="form-grid">
         <Field label="Location (branch)"><select value={f.branchId} onChange={e => setF({ ...f, branchId: e.target.value })}><option value="">—</option>{branches.data?.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
         <Field label="Closing date"><input type="date" min={isoDate()} value={f.closingDate} onChange={e => setF({ ...f, closingDate: e.target.value })} /></Field>
       </div>
       <Field label="Job description *"><textarea rows={10} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} placeholder={'What the job involves, and what the candidate needs.\n\nPlain text; blank lines start new paragraphs.'} /></Field>
-      {slug && isLive(current) && <div className="card" style={{ marginBottom: 12 }}>
+      {slug && onPublicPage(current) && <div className="card" style={{ marginBottom: 12 }}>
         <h3>Share</h3>
         {[['This job', careersUrl(slug, req.id)], ['All open jobs', careersUrl(slug)]].map(([label, url]) => <div key={url} className="toolbar" style={{ marginBottom: 6 }}>
           <span className="small" style={{ width: 90 }}>{label}</span><input readOnly value={url} onFocus={e => e.target.select()} aria-label={`${label} link`} style={{ flex: 1, minWidth: 0 }} />
           <button className="btn sm" onClick={() => copy(url)}>{copied === url ? 'Copied' : 'Copy'}</button><a className="btn sm" href={url} target="_blank" rel="noreferrer">Open</a></div>)}
       </div>}
-      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button><button className="btn primary" disabled={m.isPending || (f.published && !f.description.trim())} onClick={() => m.mutate()}>{f.published ? (current.isPublished ? 'Save changes' : 'Save and post') : current.isPublished ? 'Take down' : 'Save'}</button></div>
+      <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>{saved ? 'Done' : 'Cancel'}</button><button className="btn primary" disabled={m.isPending || (f.published && (!f.description.trim() || !audienceReady(aud)))} onClick={() => m.mutate()}>{f.published ? (current.isPublished ? 'Save changes' : 'Save and post') : current.isPublished ? 'Take down' : 'Save'}</button></div>
     </Modal>
   )
 }
@@ -230,12 +264,14 @@ function ApplicantDialog({ a: initial, req, onClose }: { a: App; req: Req; onClo
   const [offer, setOffer] = useState({ basic: a.offerBasic ?? req.salaryMin ?? 0, startDate: a.offerStartDate ?? '', jobTitle: a.offerJobTitle ?? req.title, status: a.offerStatus ?? 'Sent' })
   const saveOffer = useMutation({ mutationFn: () => api.post(`/api/payroll/recruitment/applications/${a.id}/offer`, offer), onSuccess: onClose })
   const [hire, setHire] = useState({ employeeNumber: '', payrollGroupId: '', reportingManagerId: '', probationMonths: 6 })
-  const doHire = useMutation({ mutationFn: () => api.post<{ employeeNumber: string }>(`/api/payroll/recruitment/applications/${a.id}/hire`, { ...hire, payrollGroupId: hire.payrollGroupId || groups.data?.[0]?.id, reportingManagerId: hire.reportingManagerId || null }), onSuccess: onClose })
+  // An employee taking a job in their own company moves into it: their record is updated, nobody new is created.
+  const moving = !!a.internalApplicant?.sameCompany
+  const doHire = useMutation({ mutationFn: () => api.post<{ employeeNumber: string }>(`/api/payroll/recruitment/applications/${a.id}/hire`, { ...hire, employeeNumber: moving ? a.internalApplicant!.employeeNumber : hire.employeeNumber, payrollGroupId: hire.payrollGroupId || groups.data?.[0]?.id, reportingManagerId: hire.reportingManagerId || null }), onSuccess: onClose })
   const [reject, setReject] = useState(false)
   const closed = a.stage === 'Hired' || a.stage === 'Rejected'
   return (
     <Modal title={`${a.firstName} ${a.lastName}`} onClose={onClose} width={820}>
-      <dl className="kv"><dt>Contact</dt><dd>{a.email} · {a.phone ?? '—'}</dd><dt>Source</dt><dd>{a.source ?? '—'}</dd><dt>Stage</dt><dd><Badge status="neutral">{a.stage}</Badge> {a.rejectionReason && <span className="muted small">({a.rejectionReason})</span>}</dd><dt>CV</dt><dd>{a.cvFileId ? <FileLink id={a.cvFileId} label="View CV" /> : '—'}</dd>{a.coverNote && <><dt>Cover note</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{a.coverNote}</dd></>}</dl>
+      <dl className="kv"><dt>Contact</dt><dd>{a.email} · {a.phone ?? '—'}</dd><dt>Source</dt><dd>{a.source ?? '—'}</dd>{a.internalApplicant && <><dt>Employee</dt><dd><span className="mono">{a.internalApplicant.employeeNumber}</span> · {a.internalApplicant.jobTitle ?? '—'}{a.internalApplicant.department ? `, ${a.internalApplicant.department}` : ''}{!a.internalApplicant.sameCompany && ` · ${a.internalApplicant.company}`} <span className="muted small">(in role since {fmt.date(a.internalApplicant.inPostSince)})</span></dd></>}<dt>Stage</dt><dd><Badge status="neutral">{a.stage}</Badge> {a.rejectionReason && <span className="muted small">({a.rejectionReason})</span>}</dd><dt>CV</dt><dd>{a.cvFileId ? <FileLink id={a.cvFileId} label="View CV" /> : '—'}</dd>{a.coverNote && <><dt>Cover note</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{a.coverNote}</dd></>}</dl>
       <ErrorBox error={stage.error ?? saveOffer.error ?? doHire.error} />
       {!closed && <div className="toolbar" style={{ marginTop: 10 }}><span className="small muted">Move to</span>{['Screening', 'Interview'].filter(s => s !== a.stage).map(s => <button key={s} className="btn sm" onClick={() => stage.mutate(s)}>{s}</button>)}<button className="btn sm danger" onClick={() => setReject(true)}>Reject</button></div>}
       {a.stage === 'Rejected' && <div className="toolbar" style={{ marginTop: 10 }}><button className="btn sm" onClick={() => setEmail({ kind: 'Rejection' })}>Email the candidate</button></div>}
@@ -246,7 +282,13 @@ function ApplicantDialog({ a: initial, req, onClose }: { a: App; req: Req; onClo
         <div className="toolbar"><input type="number" value={offer.basic} onChange={e => setOffer({ ...offer, basic: Number(e.target.value) })} aria-label="Basic salary" style={{ width: 120 }} /><input type="date" value={offer.startDate} onChange={e => setOffer({ ...offer, startDate: e.target.value })} aria-label="Start date" /><input value={offer.jobTitle} onChange={e => setOffer({ ...offer, jobTitle: e.target.value })} aria-label="Job title" /><select value={offer.status} onChange={e => setOffer({ ...offer, status: e.target.value })} aria-label="Offer status">{['Draft', 'Sent', 'Accepted', 'Declined'].map(s => <option key={s}>{s}</option>)}</select><button className="btn sm" disabled={!offer.startDate} onClick={() => saveOffer.mutate()}>Save offer</button></div>
         {req.salaryMax && <p className="small muted">Approved range {fmt.int(req.salaryMin)} – {fmt.int(req.salaryMax)}.</p>}</>}
       {hr && (a.stage === 'Offer' || a.offerBasic) && a.stage !== 'Rejected' && <OfferLetterPanel applicationId={a.id} offerReady={!!a.offerBasic && !!a.offerStartDate} candidate={`${a.firstName} ${a.lastName}`} />}
-      {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && <div className="card" style={{ marginTop: 12 }}><h3>Hire</h3>
+      {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && moving && <div className="card" style={{ marginTop: 12 }}><h3>Move into the job</h3>
+        <p className="small">{a.firstName}'s employee record changes to {a.offerJobTitle ?? req.title} from {fmt.date(a.offerStartDate!)}, with the offered basic salary from that date. Their current allowances carry over: review them on the employee record.</p>
+        <Field label="Reports to (leave blank to keep their current manager)"><select value={hire.reportingManagerId} onChange={e => setHire({ ...hire, reportingManagerId: e.target.value })}><option value="">—</option>{emps.data?.filter(e => e.id !== a.employeeId).map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select></Field>
+        {a.offerStartDate! > isoDate() ? <p className="small muted">You can record the move from {fmt.date(a.offerStartDate!)}. Until then {a.firstName} keeps their current job on their record.</p>
+          : <button className="btn primary" disabled={doHire.isPending} onClick={() => doHire.mutate()}>Move into this job</button>}</div>}
+      {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && !moving && <div className="card" style={{ marginTop: 12 }}><h3>Hire</h3>
+        {a.internalApplicant && <p className="small">{a.firstName} works for {a.internalApplicant.company}. Hiring opens a new employment here; end their employment there with an exit (Exits &amp; final dues).</p>}
         <div className="form-grid"><Field label="Employee number *"><input value={hire.employeeNumber} onChange={e => setHire({ ...hire, employeeNumber: e.target.value })} /></Field>
           <Field label="Payroll group"><select value={hire.payrollGroupId || groups.data?.[0]?.id} onChange={e => setHire({ ...hire, payrollGroupId: e.target.value })}>{groups.data?.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
           <Field label="Reports to"><select value={hire.reportingManagerId} onChange={e => setHire({ ...hire, reportingManagerId: e.target.value })}><option value="">—</option>{emps.data?.map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select></Field>

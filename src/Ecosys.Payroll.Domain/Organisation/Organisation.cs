@@ -125,6 +125,11 @@ public sealed class PayrollSettings
     /// to a fraudster's account is the classic payroll fraud, so a second person should check.
     /// </summary>
     public bool AllowBankDetailSelfVerification { get; set; }
+    /// <summary>
+    /// Emails an employee's line manager when they apply for an internal vacancy. Off by default: looking for another
+    /// role is usually confidential. Applies to employees of this legal entity.
+    /// </summary>
+    public bool NotifyManagerOfInternalApplications { get; set; }
 }
 
 public class Branch : LegalEntityScopedEntity

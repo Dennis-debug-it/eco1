@@ -179,6 +179,7 @@ api.MapSeparations();
 api.MapPerformance();
 api.MapLearning();
 api.MapHr();
+api.MapInternalVacancies();
 api.MapDataProtection();
 api.MapReports();
 api.MapBilling();

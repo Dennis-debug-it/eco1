@@ -113,7 +113,11 @@ public partial class PayrollDbContext
         });
         TenantEntity<NitaClaimLine>(b, e => e.HasIndex(x => x.TrainingEnrolmentId).IsUnique());
 
-        Scoped<JobRequisition>(b, e => e.HasIndex(x => new { x.LegalEntityId, x.Reference }).IsUnique());
+        Scoped<JobRequisition>(b, e =>
+        {
+            e.HasIndex(x => new { x.LegalEntityId, x.Reference }).IsUnique();
+            e.Property(x => x.InternalLegalEntityIds).HasColumnType("jsonb");
+        });
         Scoped<OfferLetterTemplate>(b, e => e.HasIndex(x => x.LegalEntityId).IsUnique());
         Scoped<ContractTemplate>(b, e => e.HasIndex(x => new { x.LegalEntityId, x.Kind }).IsUnique());
         Scoped<ContractDocument>(b, e =>
@@ -133,6 +137,8 @@ public partial class PayrollDbContext
         Scoped<JobApplication>(b, e =>
         {
             e.HasIndex(x => new { x.JobRequisitionId, x.Stage });
+            e.HasIndex(x => x.EmployeeId);
+            e.Ignore(x => x.InternalApplicant);
             e.HasOne<JobRequisition>().WithMany().HasForeignKey(x => x.JobRequisitionId);
             e.Property(x => x.Email).HasConversion(encryptor.RequiredConverter());
             e.Property(x => x.Phone).HasConversion(encryptor.Converter());

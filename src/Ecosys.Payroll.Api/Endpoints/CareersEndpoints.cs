@@ -118,7 +118,9 @@ public static class CareersEndpoints
     private static async Task<List<PublicJob>> PublicJobsAsync(PayrollDbContext db, Guid? id, CancellationToken ct)
     {
         var today = BusinessClock.Today();
-        var q = db.JobRequisitions.AsNoTracking().Where(r => r.IsPublished && r.Status == RequisitionStatus.Open && (r.ClosingDate == null || r.ClosingDate >= today));
+        // Internal-only jobs, and internal-first ones before their public date, are on the internal board only.
+        var q = db.JobRequisitions.AsNoTracking().Where(r => r.IsPublished && r.Status == RequisitionStatus.Open && (r.ClosingDate == null || r.ClosingDate >= today)
+            && (r.Audience == JobAudience.Public || (r.Audience == JobAudience.InternalFirst && r.PublicFrom != null && r.PublicFrom <= today)));
         if (id is { } one) q = q.Where(r => r.Id == one);
         var rows = await q.OrderByDescending(r => r.PublishedAt).ToListAsync(ct);
         var deptIds = rows.Where(r => r.DepartmentId != null).Select(r => r.DepartmentId!.Value).ToList();

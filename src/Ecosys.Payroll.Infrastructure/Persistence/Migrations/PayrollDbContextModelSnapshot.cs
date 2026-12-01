@@ -4255,6 +4255,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("email");
 
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("employee_id");
+
                     b.Property<string>("FirstName")
                         .IsRequired()
                         .HasColumnType("text")
@@ -4334,6 +4338,9 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.HasKey("Id")
                         .HasName("pk_job_applications");
 
+                    b.HasIndex("EmployeeId")
+                        .HasDatabaseName("ix_job_applications_employee_id");
+
                     b.HasIndex("LegalEntityId")
                         .HasDatabaseName("ix_job_applications_legal_entity_id");
 
@@ -4355,6 +4362,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("approved_by");
+
+                    b.Property<string>("Audience")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("audience");
 
                     b.Property<Guid?>("BranchId")
                         .HasColumnType("uuid")
@@ -4393,6 +4405,11 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("hiring_manager_employee_id");
 
+                    b.PrimitiveCollection<string>("InternalLegalEntityIds")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("internal_legal_entity_ids");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean")
                         .HasColumnName("is_deleted");
@@ -4409,6 +4426,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("legal_entity_id");
 
+                    b.Property<int?>("MinimumMonthsInPost")
+                        .HasColumnType("integer")
+                        .HasColumnName("minimum_months_in_post");
+
                     b.Property<int>("Openings")
                         .HasColumnType("integer")
                         .HasColumnName("openings");
@@ -4416,6 +4437,10 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("PositionId")
                         .HasColumnType("uuid")
                         .HasColumnName("position_id");
+
+                    b.Property<DateOnly?>("PublicFrom")
+                        .HasColumnType("date")
+                        .HasColumnName("public_from");
 
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone")
@@ -12348,6 +12373,8 @@ namespace Ecosys.Payroll.Infrastructure.Persistence.Migrations
                             b1.Property<int>("MinimumApprovals");
 
                             b1.Property<bool>("NotifyEmployeesOnPayslip");
+
+                            b1.Property<bool>("NotifyManagerOfInternalApplications");
 
                             b1.Property<decimal>("OvertimeMultiplier")
                                 .HasColumnType("numeric(18,4)");
