@@ -96,7 +96,7 @@ cd web && npm install && npm run dev
 
 The API migrates the database and, in Development, seeds a demo tenant. The web app is at http://localhost:5173.
 
-**Demo sign-in** (organisation `demo`, password `Demo!2345`):
+**Demo sign-in** (organisation `demo`, password `Demo!2345`; the sign-in page lists these only in Development):
 
 | Email | Role |
 |---|---|

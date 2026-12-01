@@ -42,6 +42,15 @@ public class ProvisioningTests(PayrollApiFixture app)
     }
 
     [Fact]
+    public async Task Sign_in_page_lists_demo_accounts_only_in_development()
+    {
+        // The test server seeds the demo organisation but isn't Development: the accounts exist, the page doesn't list them.
+        var options = await app.CreateClient().GetJson("/api/payroll/auth/options");
+        Assert.False(options["demo"]!.GetValue<bool>());
+        Assert.False(options["demoOperator"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task Licensed_install_has_no_signup_billing_or_operator_console()
     {
         var anon = app.CreateClient();

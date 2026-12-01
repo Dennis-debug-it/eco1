@@ -154,7 +154,9 @@ public static class AuthEndpoints
         // What the sign-in page may show before anyone is signed in. Demo hints only on servers that load demo data.
         g.MapGet("/options", (IConfiguration config, IHostEnvironment env, Ecosys.Payroll.Infrastructure.Services.Saas.SaasOptions saas) => Results.Ok(new
         {
-            demo = config.GetValue("Payroll:SeedDemoData", false),
+            // The sign-in page lists the demo accounts and their password only on a developer machine. Elsewhere (a demo
+            // or shared server) the accounts may exist, but the page doesn't advertise them.
+            demo = config.GetValue("Payroll:SeedDemoData", false) && env.IsDevelopment(),
             // Matches the seeding rule in Program.cs: the demo operator account exists only in Development.
             demoOperator = config.GetValue("Payroll:SeedDemoData", false) && env.IsDevelopment(),
             localLogin = config["Auth:Mode"] != "Ecosys",
