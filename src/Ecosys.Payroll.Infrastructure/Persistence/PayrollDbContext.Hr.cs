@@ -30,6 +30,7 @@ public partial class PayrollDbContext
     public DbSet<NitaClaimLine> NitaClaimLines => Set<NitaClaimLine>();
     public DbSet<JobRequisition> JobRequisitions => Set<JobRequisition>();
     public DbSet<JobApplication> JobApplications => Set<JobApplication>();
+    public DbSet<ScheduledMove> ScheduledMoves => Set<ScheduledMove>();
     public DbSet<CandidateEmailTemplate> CandidateEmailTemplates => Set<CandidateEmailTemplate>();
     public DbSet<OfferLetterTemplate> OfferLetterTemplates => Set<OfferLetterTemplate>();
     public DbSet<OfferLetter> OfferLetters => Set<OfferLetter>();
@@ -143,6 +144,14 @@ public partial class PayrollDbContext
             e.Property(x => x.Email).HasConversion(encryptor.RequiredConverter());
             e.Property(x => x.Phone).HasConversion(encryptor.Converter());
             JsonColumn(e.Property(x => x.Interviews), () => new List<InterviewRecord>());
+        });
+        Scoped<ScheduledMove>(b, e =>
+        {
+            e.HasIndex(x => new { x.Status, x.EffectiveFrom });
+            e.HasIndex(x => x.EmployeeId);
+            e.HasIndex(x => x.JobApplicationId);
+            e.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId);
+            e.HasOne<JobApplication>().WithMany().HasForeignKey(x => x.JobApplicationId);
         });
         Scoped<CandidateEmailTemplate>(b, e => e.HasIndex(x => new { x.LegalEntityId, x.Kind }).IsUnique());
         b.Entity<JobRequisition>().HasIndex(x => x.HiringManagerEmployeeId);

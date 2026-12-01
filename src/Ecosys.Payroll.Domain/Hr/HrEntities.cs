@@ -454,6 +454,38 @@ public class JobApplication : LegalEntityScopedEntity
     public InternalApplicant? InternalApplicant { get; set; }
 }
 
+public enum ScheduledMoveStatus { Scheduled, Applied, Cancelled }
+
+/// <summary>
+/// An internal applicant's move into a new job in their own company. The new salary is an effective-dated assignment from
+/// <see cref="EffectiveFrom"/>, created when the move is agreed so payroll picks it up whenever the run is calculated. The
+/// employee record (job, department, manager) changes on the start date: at once if it has arrived, otherwise by
+/// <c>ScheduledMoveJob</c>. Until then it can be cancelled, which takes the new salary away again.
+/// </summary>
+public class ScheduledMove : LegalEntityScopedEntity
+{
+    public Guid EmployeeId { get; set; }
+    public Guid JobApplicationId { get; set; }
+    public Guid JobRequisitionId { get; set; }
+    /// <summary>The requisition's reference, for the employment record's reason.</summary>
+    public required string Reference { get; set; }
+    public DateOnly EffectiveFrom { get; set; }
+    public required string JobTitle { get; set; }
+    public Guid? DepartmentId { get; set; }
+    public Guid? BranchId { get; set; }
+    public Guid? CostCentreId { get; set; }
+    public Guid? PositionId { get; set; }
+    public Guid? ReportingManagerId { get; set; }
+    /// <summary>The salary assignment the move created, and the one it closed (reopened if the move is cancelled).</summary>
+    public Guid SalaryAssignmentId { get; set; }
+    public Guid? PreviousSalaryAssignmentId { get; set; }
+    public ScheduledMoveStatus Status { get; set; } = ScheduledMoveStatus.Scheduled;
+    public DateTimeOffset? AppliedAt { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
+    public string? CancelledBy { get; set; }
+    public string? CancellationReason { get; set; }
+}
+
 /// <summary>An internal applicant as they are now. <see cref="SameCompany"/>: hiring moves them, rather than opening a new employment.</summary>
 public sealed record InternalApplicant(Guid EmployeeId, string EmployeeNumber, string? JobTitle, string? Department, string? Company, bool SameCompany, DateOnly InPostSince);
 

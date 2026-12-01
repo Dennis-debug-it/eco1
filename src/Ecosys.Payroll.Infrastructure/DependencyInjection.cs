@@ -86,6 +86,7 @@ public static class DependencyInjection
         services.AddScoped<Services.Hr.CandidateEmailService>();
         services.AddScoped<Services.Hr.ContractService>();
         services.AddScoped<Services.Hr.HrOperationsService>();
+        services.AddScoped<Services.Hr.InternalMoveService>();
         services.AddScoped<DataProtectionService>();
         services.AddScoped<Seed.TenantProvisioner>();
         services.AddScoped<Seed.PlatformAdminProvisioner>();
@@ -118,6 +119,8 @@ public static class DependencyInjection
         if (saas.Enabled && config.GetValue("Saas:BillingJobEnabled", true)) services.AddHostedService<Services.Saas.BillingJob>();
         services.AddSingleton<Services.Hr.HrReminderJob>();
         if (config.GetValue("Notifications:Enabled", true)) services.AddHostedService(sp => sp.GetRequiredService<Services.Hr.HrReminderJob>());
+        services.AddSingleton<Services.Hr.ScheduledMoveJob>();
+        if (config.GetValue("Hr:ScheduledMovesEnabled", true)) services.AddHostedService(sp => sp.GetRequiredService<Services.Hr.ScheduledMoveJob>());
         services.AddSingleton(TimeProvider.System);
         // Email goes through SMTP when it is set up (console or configuration); the rest through the configured provider.
         if (config["Notifications:Provider"] == "Ecosys")

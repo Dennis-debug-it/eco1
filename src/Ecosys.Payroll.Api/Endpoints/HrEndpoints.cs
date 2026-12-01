@@ -489,10 +489,30 @@ public static class HrEndpoints
             return Results.Ok(a);
         });
         MapOfferLetters(g);
-        g.MapPost("/applications/{id:guid}/hire", async (Guid id, HireRequest body, HrOperationsService svc, CancellationToken ct) =>
+        g.MapPost("/applications/{id:guid}/hire", async (Guid id, HireRequest body, HrOperationsService svc, PayrollDbContext db, CancellationToken ct) =>
         {
             var e = await svc.HireAsync(id, body, ct);
-            return Results.Ok(new { employeeId = e.Id, e.EmployeeNumber });
+            // An internal move tells the caller when it takes effect on the record.
+            var move = await db.ScheduledMoves.Where(m => m.JobApplicationId == id).OrderByDescending(m => m.CreatedAt).Select(m => new { m.Id, m.EffectiveFrom, m.Status }).FirstOrDefaultAsync(ct);
+            return Results.Ok(new { employeeId = e.Id, e.EmployeeNumber, move });
+        });
+        // Internal moves: waiting for their start date, applied, or called off. No pay figures.
+        g.MapGet("/moves", async (Guid? applicationId, Guid? employeeId, ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            ctx.Require(Permissions.HrRecruitment);
+            var q = db.ScheduledMoves.AsNoTracking();
+            if (applicationId is { } a) q = q.Where(m => m.JobApplicationId == a);
+            if (employeeId is { } e) q = q.Where(m => m.EmployeeId == e);
+            return Results.Ok(await q.Join(db.Employees, m => m.EmployeeId, x => x.Id, (m, x) => new
+                {
+                    m.Id, m.EmployeeId, employee = x.FirstName + " " + x.LastName, x.EmployeeNumber, m.JobApplicationId, m.Reference, m.JobTitle, m.EffectiveFrom,
+                    status = m.Status.ToString(), m.AppliedAt, m.CancelledAt, m.CancelledBy, m.CancellationReason,
+                }).OrderBy(m => m.status == "Scheduled" ? 0 : 1).ThenBy(m => m.EffectiveFrom).Take(200).ToListAsync(ct));
+        });
+        g.MapPost("/moves/{id:guid}/cancel", async (Guid id, ReasonBody body, InternalMoveService moves, CancellationToken ct) =>
+        {
+            var m = await moves.CancelAsync(id, body.Reason, ct);
+            return Results.Ok(new { m.Id, status = m.Status.ToString() });
         });
         g.MapGet("/onboarding", async (Guid? employeeId, bool? openOnly, ITenantContext ctx, HrAccess access, PayrollDbContext db, CancellationToken ct) =>
         {

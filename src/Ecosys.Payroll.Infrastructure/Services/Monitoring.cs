@@ -9,7 +9,7 @@ namespace Ecosys.Payroll.Infrastructure.Services;
 /// </summary>
 public sealed class JobMonitor(PlatformSettingsService settings)
 {
-    public const string Billing = "billing", HrReminders = "hr-reminders", Notifications = "notifications", Webhooks = "webhooks", Usage = "usage", Alerts = "alerts";
+    public const string Billing = "billing", HrReminders = "hr-reminders", Notifications = "notifications", Webhooks = "webhooks", Usage = "usage", Alerts = "alerts", Moves = "internal-moves";
 
     public static readonly IReadOnlyDictionary<string, string> Known = new Dictionary<string, string>
     {
@@ -17,6 +17,7 @@ public sealed class JobMonitor(PlatformSettingsService settings)
         [Notifications] = "Email, SMS and WhatsApp delivery", [Webhooks] = "Webhook delivery to customers' systems",
         [Usage] = "Usage metering (daily snapshot per organisation)",
         [Alerts] = "Unusual-activity alerts (every ten minutes)",
+        [Moves] = "Internal moves taking effect on their start date (hourly)",
     };
 
     public sealed class State

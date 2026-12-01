@@ -8,6 +8,8 @@ using Ecosys.Payroll.Domain.Hr;
 using Ecosys.Payroll.Domain.Identity;
 using Ecosys.Payroll.Domain.Organisation;
 using Ecosys.Payroll.Infrastructure.Security;
+using Ecosys.Payroll.Infrastructure.Services.Hr;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ecosys.Payroll.Tests.Integration;
@@ -165,17 +167,18 @@ public class InternalVacancyTests(PayrollApiFixture app)
         return copy;
     }
 
-    /// <summary>A company of its own, so the move's new salary can't touch other tests' payroll runs.</summary>
-    private async Task<(Guid LegalEntity, Guid PayrollGroup, Guid Employee)> MoverAsync()
+    /// <summary>A company of its own per test, so a move's new salary can't touch other tests' payroll runs.</summary>
+    private async Task<(Guid LegalEntity, Guid PayrollGroup, Guid Employee, string Email)> MoverAsync(string code)
     {
-        return await app.WithDbAsync(null, async db =>
+        var email = $"mover.{code.ToLowerInvariant()}@demo.ecosys";
+        var ids = await app.WithDbAsync(null, async db =>
         {
             var tenant = await db.Tenants.FirstAsync(t => t.Slug == "demo");
-            var le = new LegalEntity { TenantId = tenant.Id, Name = "Zz Internal Moves Ltd", RegistrationNumber = "PVT-ZZMOVE", TaxPin = "P051777888Z" };
+            var le = new LegalEntity { TenantId = tenant.Id, Name = $"Zz Internal Moves {code} Ltd", RegistrationNumber = $"PVT-ZZ{code}", TaxPin = $"P05177{code}Z" };
             var group = new PayrollGroup { TenantId = tenant.Id, LegalEntityId = le.Id, Code = "MTH", Name = "Monthly" };
-            var e = new Employee { TenantId = tenant.Id, LegalEntityId = le.Id, EmployeeNumber = "ZM001", FirstName = "Wairimu", LastName = "Kariuki", Email = "wairimu.move@demo.ecosys",
+            var e = new Employee { TenantId = tenant.Id, LegalEntityId = le.Id, EmployeeNumber = $"ZM{code}", FirstName = "Wairimu", LastName = "Kariuki", Email = email,
                 HireDate = new DateOnly(2024, 1, 1), JobTitle = "Accounts Clerk", PayrollGroupId = group.Id };
-            var u = new User { TenantId = tenant.Id, Email = "wairimu.move@demo.ecosys", DisplayName = "Wairimu Kariuki", PasswordHash = PasswordHasher.Hash(PayrollApiFixture.Password), Roles = [Roles.Employee], EmployeeId = e.Id };
+            var u = new User { TenantId = tenant.Id, Email = email, DisplayName = "Wairimu Kariuki", PasswordHash = PasswordHasher.Hash(PayrollApiFixture.Password), Roles = [Roles.Employee], EmployeeId = e.Id };
             e.UserId = u.Id;
             db.AddRange(le, group, e, u);
             db.EmploymentRecords.Add(new EmploymentRecord { TenantId = tenant.Id, LegalEntityId = le.Id, EmployeeId = e.Id, EffectiveFrom = e.HireDate, JobTitle = e.JobTitle, PayrollGroupId = group.Id, ChangeReason = "Hired" });
@@ -183,44 +186,132 @@ public class InternalVacancyTests(PayrollApiFixture app)
             await db.SaveChangesAsync();
             return (le.Id, group.Id, e.Id);
         });
+        return (ids.Item1, ids.Item2, ids.Item3, email);
     }
+
+    /// <summary>The mover applies for a staff-only job in their company and accepts an offer starting <paramref name="start"/>; HR then hires (moves) them.</summary>
+    private async Task<(Guid Application, JsonNode Hired)> AgreeMoveAsync(string code, DateOnly start)
+    {
+        var (le, group, _, email) = await MoverAsync(code);
+        var job = await PostedAsync($"Assistant Accountant {code}", new { audience = "Internal" }, le);
+        var application = (await (await app.LoginAsync(email)).PostJson($"{B}/recruitment/vacancies/{job}/apply", new { }))["applicationId"].Id();
+        var admin = await app.LoginAsync("admin@demo.ecosys");
+        await admin.PostJson($"{B}/recruitment/applications/{application}/offer", new { basic = 75_000, startDate = start, status = "Accepted" });
+        return (application, await admin.PostJson($"{B}/recruitment/applications/{application}/hire", new { employeeNumber = $"ZM{code}", payrollGroupId = group }));
+    }
+
+    private Task<MoveState> StateAsync(Guid employee, Guid application) => app.WithDbAsync(null, async db => new MoveState(
+        await db.Employees.CountAsync(e => e.EmployeeNumber == db.Employees.Where(x => x.Id == employee).Select(x => x.EmployeeNumber).First()),
+        await db.Employees.Where(e => e.Id == employee).Select(e => e.JobTitle).FirstAsync(),
+        await db.EmployeeSalaryAssignments.Where(a => a.EmployeeId == employee).OrderBy(a => a.EffectiveFrom).ToListAsync(),
+        await db.EmploymentRecords.Where(r => r.EmployeeId == employee).OrderBy(r => r.EffectiveFrom).ToListAsync(),
+        await db.JobApplications.FirstAsync(a => a.Id == application),
+        await db.ScheduledMoves.FirstAsync(m => m.JobApplicationId == application)));
+
+    private sealed record MoveState(int Count, string? Title, List<EmployeeSalaryAssignment> Pay, List<EmploymentRecord> History, JobApplication App, ScheduledMove Move);
+
+    private Task<int> RunMoveJobAsync(DateOnly today) => app.Services.GetRequiredService<ScheduledMoveJob>().RunOnceAsync(today, CancellationToken.None);
 
     [Fact]
     public async Task Hiring_an_internal_applicant_moves_them_instead_of_creating_a_second_employee()
     {
-        var (le, group, employee) = await MoverAsync();
-        var job = await PostedAsync("Assistant Accountant", new { audience = "Internal" }, le);
-        var applicant = await app.LoginAsync("wairimu.move@demo.ecosys");
-        var application = (await applicant.PostJson($"{B}/recruitment/vacancies/{job}/apply", new { }))["applicationId"].Id();
+        var (application, hired) = await AgreeMoveAsync("101", Today);
+        var s = await StateAsync(hired["employeeId"].Id(), application);
+        Assert.Equal(1, s.Count);
+        Assert.Equal("Assistant Accountant 101", s.Title);
+        Assert.Equal(ScheduledMoveStatus.Applied, s.Move.Status);
+        Assert.Equal(Today.AddDays(-1), s.Pay[0].EffectiveTo);
+        Assert.Equal(75_000m, s.Pay[1].BasicSalary);
+        Assert.Equal(Today, s.Pay[1].EffectiveFrom);
+        Assert.Equal(Today.AddDays(-1), s.History[0].EffectiveTo);
+        Assert.Equal("Assistant Accountant 101", s.History[1].JobTitle);
+        Assert.Equal(ApplicationStage.Hired, s.App.Stage);
+        Assert.Equal(hired["employeeId"].Id(), s.App.HiredEmployeeId);
+        var audit = await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.EntityId == s.Move.Id || a.EntityId == application).Select(a => a.Action).ToListAsync());
+        Assert.Contains("recruitment.moved_internally", audit);
+        Assert.Contains("recruitment.application.internal", audit);
+    }
 
+    [Fact]
+    public async Task A_move_agreed_ahead_takes_effect_on_its_start_date()
+    {
+        var start = Today.AddDays(10);
+        var (application, hired) = await AgreeMoveAsync("102", start);
+        var employee = hired["employeeId"].Id();
+        Assert.Equal("Scheduled", hired["move"]!["status"].Str());
+
+        // Until the start date the record keeps the current job; the new salary is already in place from that date.
+        var s = await StateAsync(employee, application);
+        Assert.Equal("Accounts Clerk", s.Title);
+        Assert.Single(s.History);
+        Assert.Equal(start.AddDays(-1), s.Pay[0].EffectiveTo);
+        Assert.Equal(start, s.Pay[1].EffectiveFrom);
+        Assert.Equal(ApplicationStage.Hired, s.App.Stage);
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        Assert.Equal("Scheduled", (await hr.GetJson($"{B}/recruitment/moves?applicationId={application}"))[0]!["status"].Str());
+
+        await RunMoveJobAsync(start.AddDays(-1));
+        Assert.Equal("Accounts Clerk", (await StateAsync(employee, application)).Title);
+
+        await RunMoveJobAsync(start);
+        s = await StateAsync(employee, application);
+        Assert.Equal("Assistant Accountant 102", s.Title);
+        Assert.Equal(ScheduledMoveStatus.Applied, s.Move.Status);
+        Assert.Equal(start.AddDays(-1), s.History[0].EffectiveTo);
+        Assert.Equal(start, s.History[1].EffectiveFrom);
+        // Recorded in the organisation's audit log, by the job.
+        var row = await app.WithDbAsync(null, db => db.PayrollAuditLogs.Where(a => a.EntityId == s.Move.Id && a.Action == "recruitment.moved_internally").Select(a => new { a.ActorName, a.TenantId }).SingleAsync());
+        Assert.Equal(InternalMoveService.JobName, row.ActorName);
+        Assert.Equal(s.Move.TenantId, row.TenantId);
+
+        // Running again changes nothing.
+        await RunMoveJobAsync(start.AddDays(1));
+        Assert.Equal(2, (await StateAsync(employee, application)).History.Count);
+        // Once it has taken effect, it can't be cancelled.
+        Assert.Equal(HttpStatusCode.Conflict, (await (await app.LoginAsync("admin@demo.ecosys")).PostAsJsonAsync($"{B}/recruitment/moves/{s.Move.Id}/cancel", new { reason = "Too late" }, PayrollApiFixture.Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_scheduled_move_restores_the_current_job_and_pay()
+    {
+        var start = Today.AddDays(20);
+        var (application, hired) = await AgreeMoveAsync("103", start);
+        var employee = hired["employeeId"].Id();
+        var move = hired["move"]!["id"].Id();
         var admin = await app.LoginAsync("admin@demo.ecosys");
-        var hire = new { employeeNumber = "ZM001", payrollGroupId = group };
-        // Not before the start date: until then the record shows the job they do now.
-        await admin.PostJson($"{B}/recruitment/applications/{application}/offer", new { basic = 75_000, startDate = Today.AddDays(10), status = "Accepted" });
-        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"{B}/recruitment/applications/{application}/hire", hire, PayrollApiFixture.Json)).StatusCode);
-        await admin.PostJson($"{B}/recruitment/applications/{application}/offer", new { basic = 75_000, startDate = Today, status = "Accepted" });
-        var moved = await admin.PostJson($"{B}/recruitment/applications/{application}/hire", hire);
-        Assert.Equal(employee, moved["employeeId"].Id());
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"{B}/recruitment/moves/{move}/cancel", new { reason = "" }, PayrollApiFixture.Json)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await (await app.LoginAsync("brian.mwangi@demo.ecosys")).PostAsJsonAsync($"{B}/recruitment/moves/{move}/cancel", new { reason = "Mine" }, PayrollApiFixture.Json)).StatusCode);
+        await admin.PostJson($"{B}/recruitment/moves/{move}/cancel", new { reason = "Changed their mind before starting" });
 
-        var state = await app.WithDbAsync(null, async db => new
-        {
-            Count = await db.Employees.CountAsync(e => e.EmployeeNumber == "ZM001"),
-            Title = await db.Employees.Where(e => e.Id == employee).Select(e => e.JobTitle).FirstAsync(),
-            Pay = await db.EmployeeSalaryAssignments.Where(a => a.EmployeeId == employee).OrderBy(a => a.EffectiveFrom).ToListAsync(),
-            History = await db.EmploymentRecords.Where(r => r.EmployeeId == employee).OrderBy(r => r.EffectiveFrom).ToListAsync(),
-            App = await db.JobApplications.FirstAsync(a => a.Id == application),
-            Audit = await db.PayrollAuditLogs.Where(a => a.EntityId == application).Select(a => a.Action).ToListAsync(),
-        });
-        Assert.Equal(1, state.Count);
-        Assert.Equal("Assistant Accountant", state.Title);
-        Assert.Equal(Today.AddDays(-1), state.Pay[0].EffectiveTo);
-        Assert.Equal(75_000m, state.Pay[1].BasicSalary);
-        Assert.Equal(Today, state.Pay[1].EffectiveFrom);
-        Assert.Equal(Today.AddDays(-1), state.History[0].EffectiveTo);
-        Assert.Equal("Assistant Accountant", state.History[1].JobTitle);
-        Assert.Equal(ApplicationStage.Hired, state.App.Stage);
-        Assert.Equal(employee, state.App.HiredEmployeeId);
-        Assert.Contains("recruitment.moved_internally", state.Audit);
-        Assert.Contains("recruitment.application.internal", state.Audit);
+        var s = await StateAsync(employee, application);
+        Assert.Equal(ScheduledMoveStatus.Cancelled, s.Move.Status);
+        Assert.Single(s.Pay);                    // the new salary is gone
+        Assert.Null(s.Pay[0].EffectiveTo);       // and the current one carries on
+        Assert.Equal(ApplicationStage.Offer, s.App.Stage);
+        Assert.Null(s.App.HiredEmployeeId);
+
+        // The job leaves it alone on the day.
+        await RunMoveJobAsync(start);
+        s = await StateAsync(employee, application);
+        Assert.Equal("Accounts Clerk", s.Title);
+        Assert.Single(s.History);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"{B}/recruitment/moves/{move}/cancel", new { reason = "Again" }, PayrollApiFixture.Json)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Two_servers_cannot_both_apply_a_move()
+    {
+        var (_, hired) = await AgreeMoveAsync("104", Today.AddDays(5));
+        var move = hired["move"]!["id"].Id();
+        using var first = app.Services.CreateScope();
+        using var second = app.Services.CreateScope();
+        foreach (var sc in new[] { first, second }) { var c = sc.ServiceProvider.GetRequiredService<TenantContext>(); c.IsSystem = true; c.TenantId = await app.WithDbAsync(null, db => db.ScheduledMoves.Where(m => m.Id == move).Select(m => m.TenantId).FirstAsync()); }
+        var a = first.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Persistence.PayrollDbContext>();
+        var b = second.ServiceProvider.GetRequiredService<Ecosys.Payroll.Infrastructure.Persistence.PayrollDbContext>();
+        var ma = await a.ScheduledMoves.FirstAsync(m => m.Id == move);
+        var mb = await b.ScheduledMoves.FirstAsync(m => m.Id == move);
+        ma.Status = ScheduledMoveStatus.Applied; mb.Status = ScheduledMoveStatus.Applied;
+        await a.SaveChangesAsync();
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => b.SaveChangesAsync());
     }
 }

@@ -283,10 +283,9 @@ function ApplicantDialog({ a: initial, req, onClose }: { a: App; req: Req; onClo
         {req.salaryMax && <p className="small muted">Approved range {fmt.int(req.salaryMin)} – {fmt.int(req.salaryMax)}.</p>}</>}
       {hr && (a.stage === 'Offer' || a.offerBasic) && a.stage !== 'Rejected' && <OfferLetterPanel applicationId={a.id} offerReady={!!a.offerBasic && !!a.offerStartDate} candidate={`${a.firstName} ${a.lastName}`} />}
       {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && moving && <div className="card" style={{ marginTop: 12 }}><h3>Move into the job</h3>
-        <p className="small">{a.firstName}'s employee record changes to {a.offerJobTitle ?? req.title} from {fmt.date(a.offerStartDate!)}, with the offered basic salary from that date. Their current allowances carry over: review them on the employee record.</p>
+        <p className="small">{a.firstName}'s employee record changes to {a.offerJobTitle ?? req.title} {a.offerStartDate! > isoDate() ? `on ${fmt.date(a.offerStartDate!)} (automatically; until then they keep their current job)` : `from ${fmt.date(a.offerStartDate!)}`}, with the offered basic salary from that date. Their current allowances carry over: review them on the employee record.</p>
         <Field label="Reports to (leave blank to keep their current manager)"><select value={hire.reportingManagerId} onChange={e => setHire({ ...hire, reportingManagerId: e.target.value })}><option value="">—</option>{emps.data?.filter(e => e.id !== a.employeeId).map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select></Field>
-        {a.offerStartDate! > isoDate() ? <p className="small muted">You can record the move from {fmt.date(a.offerStartDate!)}. Until then {a.firstName} keeps their current job on their record.</p>
-          : <button className="btn primary" disabled={doHire.isPending} onClick={() => doHire.mutate()}>Move into this job</button>}</div>}
+        <button className="btn primary" disabled={doHire.isPending} onClick={() => doHire.mutate()}>{a.offerStartDate! > isoDate() ? 'Schedule the move' : 'Move into this job'}</button></div>}
       {hr && a.stage === 'Offer' && a.offerStatus === 'Accepted' && !moving && <div className="card" style={{ marginTop: 12 }}><h3>Hire</h3>
         {a.internalApplicant && <p className="small">{a.firstName} works for {a.internalApplicant.company}. Hiring opens a new employment here; end their employment there with an exit (Exits &amp; final dues).</p>}
         <div className="form-grid"><Field label="Employee number *"><input value={hire.employeeNumber} onChange={e => setHire({ ...hire, employeeNumber: e.target.value })} /></Field>
@@ -294,7 +293,8 @@ function ApplicantDialog({ a: initial, req, onClose }: { a: App; req: Req; onClo
           <Field label="Reports to"><select value={hire.reportingManagerId} onChange={e => setHire({ ...hire, reportingManagerId: e.target.value })}><option value="">—</option>{emps.data?.map(e => <option key={e.id} value={e.id}>{e.employeeNumber} {e.fullName}</option>)}</select></Field>
           <Field label="Probation (months, max 12 incl. extension — s.42)"><input type="number" min={0} max={12} value={hire.probationMonths} onChange={e => setHire({ ...hire, probationMonths: Number(e.target.value) })} /></Field></div>
         <button className="btn primary" disabled={!hire.employeeNumber || doHire.isPending} onClick={() => doHire.mutate()}>Create employee &amp; onboarding</button></div>}
-      {a.hiredEmployeeId && <div className="alert ok">Hired. Complete the onboarding checklist and statutory details on the employee record.</div>}
+      {a.hiredEmployeeId && !a.isInternal && <div className="alert ok">Hired. Complete the onboarding checklist and statutory details on the employee record.</div>}
+      {hr && a.isInternal && <MoveStatus applicationId={a.id} name={a.firstName} onChange={() => { reload(); qc.invalidateQueries({ queryKey: ['requisitions'] }) }} />}
       {reject && <ReasonDialog title="Reject applicant" label="Reason (internal, never sent to the candidate)" required danger confirmLabel="Reject" onClose={() => setReject(false)} onConfirm={t => api.post(`/api/payroll/recruitment/applications/${a.id}/stage`, { stage: 'Rejected', reason: t }).then(() => { setReject(false); reload(); setEmail({ kind: 'Rejection' }) })} />}
       {email && <CandidateEmailDialog applicationId={a.id} kind={email.kind} interviewId={email.interviewId} onClose={() => { setEmail(null); reload() }} />}
     </Modal>
@@ -313,5 +313,29 @@ function Onboarding() {
       {q.isLoading ? <Loading /> : !q.data?.length ? <Empty>No onboarding tasks.</Empty> : <table><thead><tr><th /><th>Employee</th><th>Task</th><th>Owner</th><th>Due</th></tr></thead>
         <tbody>{q.data.map(t => <tr key={t.id}><td><input type="checkbox" checked={t.done} onChange={() => toggle.mutate(t.id)} aria-label={t.title} /></td><td>{t.employeeNumber} {t.employee}</td><td>{t.title}{t.doneBy && <span className="muted small"> · {t.doneBy}</span>}</td><td>{t.owner}</td><td>{!t.done && t.dueDate < today ? <Badge status="Error">{fmt.date(t.dueDate)}</Badge> : fmt.date(t.dueDate)}</td></tr>)}</tbody></table>}
     </div>
+  )
+}
+
+type Move = { id: string; jobTitle: string; effectiveFrom: string; status: 'Scheduled' | 'Applied' | 'Cancelled'; appliedAt?: string; cancelledAt?: string; cancelledBy?: string; cancellationReason?: string }
+
+/** An internal applicant's move: waiting for its start date (and can be called off), done, or cancelled. */
+function MoveStatus({ applicationId, name, onChange }: { applicationId: string; name: string; onChange: () => void }) {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: ['moves', applicationId], queryFn: () => api.get<Move[]>(`/api/payroll/recruitment/moves?applicationId=${applicationId}`) })
+  const [cancel, setCancel] = useState<Move | null>(null)
+  const latest = q.data?.[0]
+  if (!latest) return null
+  return (
+    <>
+      {latest.status === 'Scheduled' && <div className="alert info" style={{ marginTop: 12 }}>
+        {name} moves to {latest.jobTitle} on {fmt.date(latest.effectiveFrom)}. Their record changes that day; the new salary already applies to pay from then.{' '}
+        <button className="btn sm" onClick={() => setCancel(latest)}>Cancel the move</button></div>}
+      {latest.status === 'Applied' && <div className="alert ok" style={{ marginTop: 12 }}>{name} moved to {latest.jobTitle} from {fmt.date(latest.effectiveFrom)}. Review their allowances on the employee record.</div>}
+      {latest.status === 'Cancelled' && <div className="alert warn" style={{ marginTop: 12 }}>The move to {latest.jobTitle} was cancelled{latest.cancelledBy ? ` by ${latest.cancelledBy}` : ''}: {latest.cancellationReason}</div>}
+      {cancel && <ReasonDialog title={`Cancel ${name}'s move`} label="Reason (kept in the audit log)" required danger confirmLabel="Cancel the move" onClose={() => setCancel(null)}
+        onConfirm={async r => { await api.post(`/api/payroll/recruitment/moves/${cancel.id}/cancel`, { reason: r }); setCancel(null); qc.invalidateQueries({ queryKey: ['moves', applicationId] }); onChange() }}>
+        <p className="small">{name} keeps their current job and salary; the new salary from {fmt.date(cancel.effectiveFrom)} is removed. The application goes back to Offer, so you can reject it or agree a new date.</p>
+      </ReasonDialog>}
+    </>
   )
 }

@@ -319,7 +319,8 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
         // PostgreSQL's xmin changes on every update, so an UPDATE carrying a stale value matches no row and SaveChanges throws
         // DbUpdateConcurrencyException (409 to the client). Two people approving, paying or finalising the same run at once,
         // or two sign-ins racing on the same authenticator code, can't both succeed. No column is added: xmin is a system column.
-        foreach (var type in new[] { typeof(PayrollRun), typeof(PaymentBatch), typeof(PayrollPayment), typeof(User), typeof(Domain.Billing.PlatformExpense) })
+        // A scheduled move is applied (or cancelled) once, even with the job running on several servers.
+        foreach (var type in new[] { typeof(PayrollRun), typeof(PaymentBatch), typeof(PayrollPayment), typeof(User), typeof(Domain.Billing.PlatformExpense), typeof(Domain.Hr.ScheduledMove) })
             b.Entity(type).Property<uint>(RowVersion).HasColumnName("xmin").HasColumnType("xid").ValueGeneratedOnAddOrUpdate().IsConcurrencyToken();
     }
 

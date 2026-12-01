@@ -85,6 +85,7 @@ public static partial class PlatformEndpoints
             if (config.GetValue("Notifications:Enabled", true)) { enabled.Add(JobMonitor.Notifications); enabled.Add(JobMonitor.HrReminders); }
             if (config.GetValue("Integrations:WebhooksEnabled", true)) enabled.Add(JobMonitor.Webhooks);
             if (config.GetValue("Usage:Enabled", true)) enabled.Add(JobMonitor.Usage);
+            if (config.GetValue("Hr:ScheduledMovesEnabled", true)) enabled.Add(JobMonitor.Moves);
             if (config.GetValue("Alerts:Enabled", true)) enabled.Add(JobMonitor.Alerts);
 
             return Results.Ok(new
