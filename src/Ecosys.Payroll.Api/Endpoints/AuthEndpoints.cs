@@ -180,6 +180,33 @@ public static class AuthEndpoints
             return Results.Ok(Me(user, tenant, config, http.User.FindFirst(ClaimNames.AuthMethod)?.Value == "mfa"));
         }).RequireAuthorization();
 
+        // Linking your own account to your employee record, so a staff account (an administrator, payroll or HR) can use
+        // My workspace: leave, dependants, payslips. Only to the record carrying the account's own email address, never to
+        // someone else's, and only for holders of salary.read: self-service shows that record's pay, so for anyone else
+        // (HR administrators) a tenant administrator links it under Users & roles. Not in a support session (/auth is out
+        // of bounds there) and not for operators.
+        g.MapGet("/link-employee", async (ITenantContext ctx, PayrollDbContext db, CancellationToken ct) =>
+        {
+            var (user, match, why) = await EmployeeLinkCandidateAsync(ctx, db, ct);
+            return Results.Ok(new { linked = user.EmployeeId is not null, canLink = match is not null, why,
+                employee = match is null ? null : new { match.Id, match.EmployeeNumber, fullName = $"{match.FirstName} {match.LastName}", match.JobTitle } });
+        }).RequireAuthorization();
+        g.MapPost("/link-employee", async (HttpContext http, ITenantContext ctx, PayrollDbContext db, TokenService tokens, AuditService audit, IConfiguration config, CancellationToken ct) =>
+        {
+            var (user, match, why) = await EmployeeLinkCandidateAsync(ctx, db, ct);
+            if (match is null) return Results.Problem(why, statusCode: 400, title: "Can't link your employee record");
+            var mfa = http.User.FindFirst(ClaimNames.AuthMethod)?.Value == "mfa";
+            if (MfaRequired(user, config) && !mfa) return Results.Problem("Sign in with two-step verification first.", statusCode: 403, title: "Two-step verification required");
+            user.EmployeeId = match.Id;
+            audit.Record("user.employee.linked", nameof(User), user.Id, new { employeeId = match.Id, match.EmployeeNumber, self = true });
+            await db.SaveChangesAsync(ct);
+            var tenant = await db.Tenants.FirstAsync(t => t.Id == user.TenantId, ct);
+            // The employee link travels in the token, so hand back one that carries it.
+            if (config["Auth:Mode"] == "Ecosys") return Results.Ok(new { signInAgain = true });
+            var (token, expires) = tokens.Issue(user, tenant, mfa);
+            return Results.Ok(new LoginResponse(token, expires, Me(user, tenant, config, mfa)));
+        }).RequireAuthorization();
+
         // ---- MFA (TOTP) enrolment: setup → enable with a valid code (returns an MFA-satisfied token) ----
         // Email: sends a code to the account's address (call again to resend, at most once a minute).
         g.MapPost("/mfa/setup", async (MfaSetupRequest? body, ITenantContext ctx, PayrollDbContext db, AuditService audit, OneTimeCodes codes, CancellationToken ct) =>
@@ -277,8 +304,10 @@ public static class AuthEndpoints
         {
             ctx.Require(Permissions.OrganisationManage);
             var now = DateTimeOffset.UtcNow;
+            var linked = await db.Users.Where(u => u.EmployeeId != null).Select(u => u.EmployeeId!.Value).ToListAsync(ct);
+            var names = await db.Employees.Where(e => linked.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => $"{e.FirstName} {e.LastName} ({e.EmployeeNumber})", ct);
             return Results.Ok((await db.Users.OrderBy(u => u.Email).Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, mfaMethod = u.MfaEnabled ? u.MfaMethod.ToString() : null, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt, u.PasswordResetExpiresAt }).ToListAsync(ct))
-                .Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, u.mfaMethod, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt,
+                .Select(u => new { u.Id, u.Email, u.DisplayName, u.Roles, u.EmployeeId, employee = u.EmployeeId is { } le && names.TryGetValue(le, out var n) ? n : null, u.LegalEntityIds, u.IsActive, u.LastLoginAt, u.MfaEnabled, u.mfaMethod, u.Phone, u.LockedUntil, u.MustChangePassword, u.PasswordChangedAt,
                     invitation = PasswordResetEndpoints.InvitationState(u.LastLoginAt, u.PasswordChangedAt, u.PasswordResetExpiresAt, now),
                     invitationExpiresAt = u.LastLoginAt == null && u.PasswordChangedAt == null ? u.PasswordResetExpiresAt : null }));
         }).RequireAuthorization();
@@ -300,6 +329,7 @@ public static class AuthEndpoints
             if (!invite && PasswordPolicy.Validate(req.Password!, req.Email, req.DisplayName) is { } why) return Results.Problem(why, statusCode: 400, title: "Password not accepted");
             if (invite && config["Auth:Mode"] == "Ecosys") return Results.Problem("Accounts sign in through the shared Ecosys identity service on this server.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
+            if (req.EmployeeId is { } taken && await db.Users.AnyAsync(x => x.EmployeeId == taken, ct)) return Results.Problem("That employee is already linked to another account.", statusCode: 409);
             if (await db.Users.AnyAsync(x => x.Email == req.Email.ToLowerInvariant(), ct)) return Results.Problem("A user with that email already exists.", statusCode: 409);
             if (req.Roles.Any(r => r != Roles.Employee)) await subs.EnsureCanAddUsersAsync(1, ct);
             var u = new User { Email = req.Email.ToLowerInvariant(), DisplayName = req.DisplayName, Roles = req.Roles, EmployeeId = req.EmployeeId, LegalEntityIds = req.LegalEntityIds ?? [], Phone = Phone(req.Phone) };
@@ -345,6 +375,7 @@ public static class AuthEndpoints
             if (id == ctx.UserId && (!req.IsActive || !u.Roles.Order().SequenceEqual(req.Roles.Order())))
                 return Results.Problem("You can't deactivate yourself or change your own roles. Ask another administrator.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
+            if (req.EmployeeId is { } taken && taken != u.EmployeeId && await db.Users.AnyAsync(x => x.EmployeeId == taken && x.Id != id, ct)) return Results.Problem("That employee is already linked to another account.", statusCode: 409);
             if (string.IsNullOrWhiteSpace(req.DisplayName)) return Results.Problem("Enter a display name.", statusCode: 400);
 
             // Becoming a staff account (reactivated, or given a role beyond Employee) needs room under the plan.
@@ -464,6 +495,26 @@ public static class AuthEndpoints
 
     private static bool MfaRequired(User u, IConfiguration config) =>
         config.GetValue("Auth:RequireMfaForPrivilegedRoles", true) && u.Roles.Intersect(Roles.Privileged).Any();
+
+    private static async Task<(User User, Domain.Employees.Employee? Match, string? Why)> EmployeeLinkCandidateAsync(ITenantContext ctx, PayrollDbContext db, CancellationToken ct)
+    {
+        if (ctx.SupportGrantId is not null || ctx.IsOperator()) throw new ForbiddenException("Only the organisation's own users link an employee record.");
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ctx.UserId, ct) ?? throw new ForbiddenException("Unknown user.");
+        if (user.EmployeeId is not null) return (user, null, "Your account is already linked to an employee record.");
+        if (!ctx.Has(Permissions.SalaryRead))
+            return (user, null, "Your self-service would show pay, which your role doesn't see. Ask a tenant administrator to link your account under Settings > Users & roles.");
+        var email = user.Email.Trim().ToLowerInvariant();
+        var matches = await db.Employees.Where(e => e.Email != null && e.Email.ToLower() == email && e.AnonymisedAt == null).ToListAsync(ct);
+        if (user.LegalEntityIds.Count > 0) matches = matches.Where(e => user.LegalEntityIds.Contains(e.LegalEntityId)).ToList();
+        if (matches.Count == 0)
+            return (user, null, $"No employee record has your email address ({user.Email}). Put it on your employee record, or ask another administrator to link your account under Settings > Users & roles.");
+        if (matches.Count > 1)
+            return (user, null, "More than one employee record has your email address. Ask another administrator to link the right one under Settings > Users & roles.");
+        var match = matches[0];
+        if (await db.Users.AnyAsync(u => u.EmployeeId == match.Id && u.Id != user.Id, ct))
+            return (user, null, $"Employee {match.EmployeeNumber} is already linked to another account.");
+        return (user, match, null);
+    }
 
     private static MeResponse Me(User u, Domain.Organisation.Tenant t, IConfiguration config, bool mfaSatisfied) =>
         new(u.Id, u.Email, u.DisplayName, t.Id, t.Name, u.EmployeeId, u.Roles, Permissions.ForRoles(u.Roles).Order().ToList(), u.LegalEntityIds,

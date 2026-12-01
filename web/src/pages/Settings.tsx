@@ -3,14 +3,14 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fmt } from '../lib/api'
 import { P, useAuth } from '../lib/auth'
-import { useLegalEntities } from '../lib/lookups'
+import { useEmployeeOptions, useLegalEntities } from '../lib/lookups'
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead, Tabs, PasswordInput } from '../components/ui'
 import { CustomerSupportAccess } from '../components/SupportAccess'
 import MfaEnrol, { useCountdown } from '../components/MfaEnrol'
 import ChangePassword from '../components/ChangePassword'
 import { SegregationReport } from '../components/SegregationReport'
 
-type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; mfaMethod?: 'Authenticator' | 'Email' | null; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string; invitation?: 'Pending' | 'Expired' | null; invitationExpiresAt?: string | null }
+type User = { id: string; email: string; displayName: string; roles: string[]; employeeId?: string; employee?: string | null; legalEntityIds: string[]; isActive: boolean; lastLoginAt?: string; mfaEnabled: boolean; mfaMethod?: 'Authenticator' | 'Email' | null; phone?: string; lockedUntil?: string; mustChangePassword: boolean; passwordChangedAt?: string; invitation?: 'Pending' | 'Expired' | null; invitationExpiresAt?: string | null }
 type Notification = { id: string; channel: string; recipient: string; recipientName?: string; template: string; subject: string; status: string; attempts: number; sentAt?: string; lastError?: string; createdAt: string }
 const human = (r: string) => r.replace(/([A-Z])/g, ' $1').trim()
 
@@ -117,8 +117,8 @@ function Users() {
           {notice && <div className="alert info">{notice}</div>}
           {resetPwd.data?.temporaryPassword && <div className="alert info">One-time password for {resetPwd.data.user.displayName}: <b className="mono">{resetPwd.data.temporaryPassword}</b>. Give it to them in person. It works once; they choose their own at sign-in. It won't be shown again.</div>}
           {resetPwd.data?.emailedTo && <div className="alert info">A reset link was emailed to {resetPwd.data.emailedTo}. It works for one hour. Their sessions have ended.</div>}
-          {!admin && <p className="small muted">You can manage self-service (employee) accounts. A tenant administrator manages accounts with payroll, HR or administrator access.</p>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
-          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td>{u.mfaEnabled ? <Badge status="Active">{u.mfaMethod === 'Email' ? 'Email' : 'App'}</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.invitation === 'Pending' ? <span title={`Link works until ${fmt.dateTime(u.invitationExpiresAt ?? undefined)}`}><Badge status="Pending">Invited</Badge></span> : u.invitation === 'Expired' ? <Badge status="Error">Invitation expired</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
+          {!admin && <p className="small muted">You can manage self-service (employee) accounts. A tenant administrator manages accounts with payroll, HR or administrator access.</p>}{users.isLoading ? <Loading /> : !users.data?.length ? <Empty>No users.</Empty> : <div className="table-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Employee record</th><th>2-step</th><th>Status</th><th>Last sign-in</th><th /></tr></thead>
+          <tbody>{users.data.map(u => <tr key={u.id}><td>{u.displayName}</td><td className="mono small">{u.email}</td><td style={{ whiteSpace: 'normal' }}>{u.roles.map(r => <Badge key={r} status="neutral">{human(r)}</Badge>)}</td><td className="small">{u.employee ?? <span className="muted">Not linked</span>}</td><td>{u.mfaEnabled ? <Badge status="Active">{u.mfaMethod === 'Email' ? 'Email' : 'App'}</Badge> : <span className="muted small">Off</span>}</td><td>{!u.isActive ? <Badge status="Cancelled">Inactive</Badge> : locked(u) ? <Badge status="Error">Locked</Badge> : u.invitation === 'Pending' ? <span title={`Link works until ${fmt.dateTime(u.invitationExpiresAt ?? undefined)}`}><Badge status="Pending">Invited</Badge></span> : u.invitation === 'Expired' ? <Badge status="Error">Invitation expired</Badge> : u.mustChangePassword ? <Badge status="Pending">Password to set</Badge> : <Badge status="Active">Active</Badge>}</td><td>{fmt.dateTime(u.lastLoginAt)}</td>
             <td className="actions">{u.id !== me?.id && canManage(u) && <>
               <button className="btn sm" onClick={() => setEdit(u)}>Edit</button>
               {locked(u) && <button className="btn sm" onClick={() => unlock.mutate(u.id)}>Unlock</button>}
@@ -135,7 +135,7 @@ function Users() {
           <Field label="Email *"><input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Display name *"><input value={f.displayName} onChange={e => setF({ ...f, displayName: e.target.value })} /></Field>
           <Field label="Mobile (WhatsApp alerts)"><input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} placeholder="+2547…" /></Field>
-          <Field label="Linked employee id (self-service)"><input value={f.employeeId} onChange={e => setF({ ...f, employeeId: e.target.value })} placeholder="optional" /></Field>
+          <Field label="Employee record (self-service)"><EmployeePicker value={f.employeeId} taken={linkedIds(users.data)} onChange={v => setF({ ...f, employeeId: v })} /></Field>
         </div>
         <h3>Roles</h3>{assignable.map(r => <label key={r} className="field inline"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle(r)} /> {human(r)}</label>)}
         {les.data && les.data.length > 1 && <><h3>Restrict to legal entities (none = all)</h3>{les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={f.legalEntityIds.includes(l.id)} onChange={() => setF({ ...f, legalEntityIds: f.legalEntityIds.includes(l.id) ? f.legalEntityIds.filter(x => x !== l.id) : [...f.legalEntityIds, l.id] })} /> {l.name}</label>)}</>}
@@ -146,12 +146,12 @@ function Users() {
           : <p className="small muted">We'll email {f.email || 'them'} an invitation to choose their own password. The link works for 3 days; you can resend it from this list if it expires.</p>}
         <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={() => setShow(false)}>Cancel</button><button className="btn primary" disabled={m.isPending || !f.email || !f.displayName || (withPassword && f.password.length < 10) || f.roles.length === 0} onClick={() => m.mutate()}>{withPassword ? 'Create' : 'Create and invite'}</button></div>
       </Modal>}
-      {edit && <EditUser user={edit} roles={assignable} onClose={() => { setEdit(null); refresh() }} />}
+      {edit && <EditUser user={edit} others={users.data?.filter(u => u.id !== edit.id)} roles={assignable} onClose={() => { setEdit(null); refresh() }} />}
     </>
   )
 }
 
-function EditUser({ user, roles, onClose }: { user: User; roles: string[]; onClose: () => void }) {
+function EditUser({ user, others, roles, onClose }: { user: User; others?: User[]; roles: string[]; onClose: () => void }) {
   const les = useLegalEntities()
   const [f, setF] = useState({ displayName: user.displayName, roles: user.roles, isActive: user.isActive, phone: user.phone ?? '', employeeId: user.employeeId ?? '', legalEntityIds: user.legalEntityIds })
   const m = useMutation({ mutationFn: () => api.put(`/api/payroll/auth/users/${user.id}`, { ...f, phone: f.phone || null, employeeId: f.employeeId || null }), onSuccess: onClose })
@@ -161,7 +161,7 @@ function EditUser({ user, roles, onClose }: { user: User; roles: string[]; onClo
       <div className="form-grid">
         <Field label="Display name"><input value={f.displayName} onChange={e => setF({ ...f, displayName: e.target.value })} /></Field>
         <Field label="Mobile (WhatsApp alerts)"><input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} placeholder="+2547…" /></Field>
-        <Field label="Linked employee id"><input value={f.employeeId} onChange={e => setF({ ...f, employeeId: e.target.value })} /></Field>
+        <Field label="Employee record (self-service)"><EmployeePicker value={f.employeeId} taken={linkedIds(others)} onChange={v => setF({ ...f, employeeId: v })} /></Field>
       </div>
       <h3>Roles</h3>{roles.map(r => <label key={r} className="field inline"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => setF({ ...f, roles: f.roles.includes(r) ? f.roles.filter(x => x !== r) : [...f.roles, r] })} /> {human(r)}</label>)}
       {les.data && les.data.length > 1 && <><h3>Restrict to legal entities (none = all)</h3>{les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={f.legalEntityIds.includes(l.id)} onChange={() => setF({ ...f, legalEntityIds: f.legalEntityIds.includes(l.id) ? f.legalEntityIds.filter(x => x !== l.id) : [...f.legalEntityIds, l.id] })} /> {l.name}</label>)}</>}
@@ -169,6 +169,19 @@ function EditUser({ user, roles, onClose }: { user: User; roles: string[]; onClo
       <p className="small muted">Changing roles, entities or status signs the user out so the change applies at once.</p>
       <div className="actions" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={m.isPending || !f.displayName || f.roles.length === 0} onClick={() => m.mutate()}>Save</button></div>
     </Modal>
+  )
+}
+
+const linkedIds = (users?: User[]) => new Set((users ?? []).map(u => u.employeeId).filter((x): x is string => !!x))
+
+/** Choose the employee record an account uses for self-service. Records already linked to another account are left out. */
+function EmployeePicker({ value, taken, onChange }: { value: string; taken: Set<string>; onChange: (id: string) => void }) {
+  const emps = useEmployeeOptions()
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} disabled={emps.isLoading}>
+      <option value="">Not linked</option>
+      {emps.data?.filter(e => e.id === value || !taken.has(e.id)).map(e => <option key={e.id} value={e.id}>{e.fullName} ({e.employeeNumber})</option>)}
+    </select>
   )
 }
 

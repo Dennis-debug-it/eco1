@@ -159,7 +159,8 @@ export default function App() {
   const customerGroups: NavGroup[] = [
     { id: 'dashboard', label: 'Dashboard', icon: 'home', items: [{ to: '/', label: 'Dashboard', show: can(P.ReportsRead) }] },
     { id: 'me', label: 'My workspace', icon: 'user', items: [
-      { to: '/self-service', label: 'My workspace', show: staff },
+      // Staff accounts not yet linked to their employee record see it too, so they can link it from there.
+      { to: '/self-service', label: 'My workspace', show: staff || (!employeeOnly && !user.support) },
       { to: '/vacancies', label: 'Vacancies', show: staff && inPlan(Feature.Recruitment) },
     ] },
     { id: 'people', label: 'People', icon: 'users', items: [

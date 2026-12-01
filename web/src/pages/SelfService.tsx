@@ -9,6 +9,7 @@ import { PayslipList } from './EmployeeDetail'
 import { ReviewDialog } from './Performance'
 import { MyClaims } from './Expenses'
 import { MyDependants } from '../components/Dependants'
+import { LinkMyEmployee } from '../components/LinkEmployee'
 
 type Tab = 'overview' | 'payslips' | 'leave' | 'performance' | 'learning' | 'expenses' | 'records' | 'profile'
 
@@ -17,7 +18,7 @@ export default function SelfServicePage() {
   const me = useHrMe()
   const id = user?.employeeId
   const [tab, setTab] = useState<Tab>('overview')
-  if (!id) return <div className="card"><Empty>Your account is not linked to an employee record. Ask HR to link it.</Empty></div>
+  if (!id) return <><PageHead title="My workspace" sub="Payslips, leave, performance, learning, expenses and your records" /><LinkMyEmployee /></>
   const perfBadge = (me.data?.feedbackRequested ?? 0) + (me.data?.myReviewOpen ? 1 : 0)
   return (
     <>
