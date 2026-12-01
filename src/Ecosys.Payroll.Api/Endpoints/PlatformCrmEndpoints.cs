@@ -167,7 +167,7 @@ public static partial class PlatformEndpoints
             {
                 if (b.Kind != LeadActivityKind.Email) throw new DomainException("Only an email can be sent.", "VALIDATION");
                 var body = Clean(b.Details) ?? throw new DomainException("Write the email.", "VALIDATION");
-                mailer.Email(lead, summary, body, ctx.RequireTenant());
+                mailer.Email(lead, summary, body, ctx.RequireTenant(), await mailer.SenderEmailAsync(ct));
             }
             db.LeadActivities.Add(new LeadActivity
             {
@@ -334,7 +334,7 @@ public static partial class PlatformEndpoints
             // Prices as of sending: the VAT rate in force today, the issue date today.
             q.IssuedOn = today;
             QuotationCalculator.Price(q, settings.VatRateOn(today));
-            mailer.SendQuotation(q, lead, await docs.LookAsync(DocumentTemplateDefaults.Quotation, ct), docs.QuotationValues(q, lead, ctx.UserName), ctx.RequireTenant(), b.Message);
+            mailer.SendQuotation(q, lead, await docs.LookAsync(DocumentTemplateDefaults.Quotation, ct), docs.QuotationValues(q, lead, ctx.UserName), ctx.RequireTenant(), b.Message, await mailer.SenderEmailAsync(ct));
             q.Status = QuotationStatus.Sent; q.SentAt = DateTimeOffset.UtcNow; q.SentBy = ctx.UserName;
             q.CustomerEmail ??= lead.Email;
             if (q.RevisesId is { } previous && await db.Quotations.FirstOrDefaultAsync(x => x.Id == previous, ct) is { Status: QuotationStatus.Sent } old)

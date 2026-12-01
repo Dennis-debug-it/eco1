@@ -229,7 +229,7 @@ public static partial class PlatformEndpoints
         {
             var l = await db.CompanyLetters.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("Letter", id);
             l.EnsureDraft();
-            mailer.SendLetter(l, await LetterLookAsync(docs, l, ct), ctx.RequireTenant());
+            mailer.SendLetter(l, await LetterLookAsync(docs, l, ct), ctx.RequireTenant(), await mailer.SenderEmailAsync(ct));
             l.Status = CompanyLetterStatus.Sent; l.SentAt = DateTimeOffset.UtcNow; l.SentBy = ctx.UserName;
             if (l.LeadId is { } leadId && await db.Leads.FirstOrDefaultAsync(x => x.Id == leadId, ct) is { } lead)
             {

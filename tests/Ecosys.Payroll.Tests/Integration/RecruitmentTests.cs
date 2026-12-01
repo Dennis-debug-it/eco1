@@ -190,4 +190,42 @@ public class RecruitmentTests(PayrollApiFixture app)
         await hr.PostJson($"{B}/recruitment/applications/{application}/email", new { kind = "Rejection", subject = draft["subject"].Str(), body = draft["body"].Str() });
         Assert.True(await app.WithDbAsync(null, db => db.PayrollAuditLogs.AnyAsync(a => a.Action == "recruitment.candidate.emailed" && a.EntityId == application)));
     }
+
+    [Fact]
+    public async Task Candidates_replies_go_to_hr_not_a_no_reply_sender()
+    {
+        var (_, application) = await OpenRequisitionAsync("Stores Clerk");
+        var hr = await app.LoginAsync("hr@demo.ecosys");
+        async Task<string?> SendAsync()
+        {
+            var draft = await hr.PostJson($"{B}/recruitment/applications/{application}/email/draft", new { kind = "Progression" });
+            await hr.PostJson($"{B}/recruitment/applications/{application}/email", new { kind = "Progression", subject = draft["subject"].Str(), body = draft["body"].Str() });
+            return await app.WithDbAsync(null, db => db.NotificationMessages.Where(m => m.EntityId == application && m.Template == "recruitment.candidate.progression")
+                .OrderByDescending(m => m.CreatedAt).Select(m => m.ReplyTo).FirstAsync());
+        }
+        // The person in HR who sent it...
+        Assert.Equal("hr@demo.ecosys", await SendAsync());
+
+        // ...or the organisation's shared reply-to, when it has one.
+        var tenantId = await app.WithDbAsync(null, db => db.Tenants.Where(t => t.Slug == "demo").Select(t => t.Id).FirstAsync());
+        var existing = await app.WithDbAsync(null, db => db.TenantEmailSettings.FirstOrDefaultAsync(s => s.TenantId == tenantId));
+        var before = existing?.ReplyTo;
+        await app.WithDbAsync(null, async db =>
+        {
+            var s = await db.TenantEmailSettings.FirstOrDefaultAsync(x => x.TenantId == tenantId);
+            if (s is null) db.TenantEmailSettings.Add(s = new Domain.Organisation.TenantEmailSettings { TenantId = tenantId });
+            s.ReplyTo = "careers@savanna.example";
+            return await db.SaveChangesAsync();
+        });
+        try { Assert.Equal("careers@savanna.example", await SendAsync()); }
+        finally
+        {
+            await app.WithDbAsync(null, async db =>
+            {
+                var s = await db.TenantEmailSettings.FirstAsync(x => x.TenantId == tenantId);
+                if (existing is null) db.TenantEmailSettings.Remove(s); else s.ReplyTo = before;
+                return await db.SaveChangesAsync();
+            });
+        }
+    }
 }

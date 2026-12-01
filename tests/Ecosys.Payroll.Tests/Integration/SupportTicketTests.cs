@@ -30,7 +30,13 @@ public partial class SaasTests
         Assert.NotNull(seen["ticket"]!["assignedToName"]);
         Assert.DoesNotContain(seen["messages"]!.AsArray(), m => m!["body"].Str().Contains("pension relief"));    // the internal note
         Assert.Contains(seen["messages"]!.AsArray(), m => m!["fromEcosys"]!.GetValue<bool>());
-        Assert.Contains(await app.WithDbAsync(tenantId, db => db.NotificationMessages.Select(m => m.Template).ToListAsync()), t => t == "support.ticket.answered");
+        var answered = await app.WithDbAsync(tenantId, db => db.NotificationMessages.Where(m => m.Template == "support.ticket.answered").ToListAsync());
+        Assert.NotEmpty(answered);
+        // Replies by email reach a person, never the no-reply sender: the customer's go to the support inbox, and the
+        // inbox's notice of a new ticket answers straight to the customer.
+        Assert.All(answered, m => Assert.Equal("support@ecosys.example", m.ReplyTo));
+        var raisedNotice = await app.WithDbAsync(tenantId, db => db.NotificationMessages.Where(m => m.Template == "support.ticket.new" && m.EntityId == id).SingleAsync());
+        Assert.Equal("owner@ticket-raiser-ltd.example", raisedNotice.ReplyTo);
 
         // Waiting on the customer, then their reply reopens it; resolved, then closed for good.
         await ops.PutJson($"{P}/tickets/{id}", new { status = "WaitingOnCustomer" });

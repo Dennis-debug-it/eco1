@@ -118,6 +118,8 @@ function SmtpForm({ v }: { v: EmailView }) {
           <Field label="Replies go to"><input type="email" placeholder={d.replyTo ?? 'support@yourdomain.com'} {...text('replyTo')} /></Field>
         </div>
         <p className="small muted">
+          Emails that ask for a reply don't use these: a quotation, letter or CRM email goes back to the operator who sent it, a
+          support answer or billing email to the support address (Platform configuration), so a no-reply from address is fine.
           The password is stored encrypted and is never shown again. Use an app password or API key rather than a person's own password.
           The from address must be one the mail server is allowed to send as (check SPF and DKIM for its domain), or mail lands in spam.
           Grey text is the server configuration, used while a field is empty.

@@ -90,6 +90,7 @@ function SettingsForm({ v }: { v: View }) {
           <Field label="Sender name"><input maxLength={80} placeholder="e.g. Acme HR" {...t('fromName')} /></Field>
           <Field label="Replies go to"><input type="email" placeholder="hr@yourcompany.com" {...t('replyTo')} /></Field>
         </div>
+        <p className="small muted">Candidates are asked to reply to interview invitations and offers: their replies go to this address, or, without one, to the person in HR who sent the email.</p>
         <label style={{ display: 'block', margin: '8px 0 12px' }}>
           <input type="checkbox" checked={f.useOwnServer} onChange={e => setF({ ...f, useOwnServer: e.target.checked })} /> Send from our own email address, through our mail server
         </label>

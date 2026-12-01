@@ -48,7 +48,8 @@ public static class SupportTicketEndpoints
             audit.Record("support.ticket.raised", nameof(SupportTicket), t.Id, new { t.Number, t.Subject, priority = t.Priority.ToString() });
             if (options.SupportEmail is { } inbox)
                 notify.Send(NotificationChannel.Email, inbox, "Ecosys support", "support.ticket.new",
-                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["priority"] = t.Priority.ToString().ToLowerInvariant(), ["ticket_subject"] = t.Subject, ["customer"] = me.DisplayName }, nameof(SupportTicket), t.Id);
+                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["priority"] = t.Priority.ToString().ToLowerInvariant(), ["ticket_subject"] = t.Subject, ["customer"] = me.DisplayName }, nameof(SupportTicket), t.Id,
+                    replyTo: me.Email); // support can answer the customer straight from the inbox
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { t.Id, t.Number });
         });
@@ -71,7 +72,8 @@ public static class SupportTicketEndpoints
             t.LastActivityAt = DateTimeOffset.UtcNow;
             if (t.AssignedToId is { } op && await OperatorEmailAsync(db, op, ct) is { } email)
                 notify.Send(NotificationChannel.Email, email, t.AssignedToName, "support.ticket.reply",
-                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject, ["customer"] = ctx.UserName }, nameof(SupportTicket), t.Id);
+                    new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject, ["customer"] = ctx.UserName }, nameof(SupportTicket), t.Id,
+                    replyTo: await notify.SenderEmailAsync(ct));
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -142,7 +144,7 @@ public static partial class PlatformEndpoints
             return Results.Ok(new { ticket = SupportTicketEndpoints.View(t), organisation = org, messages = messages.Select(m => new { m.Id, m.AuthorName, m.FromEcosys, m.Internal, m.Body, m.CreatedAt }), operators });
         }).Need(PlatformPermissions.TicketsManage);
 
-        g.MapPost("/tickets/{id:guid}/messages", async (Guid id, TicketReplyBody b, ITenantContext ctx, PayrollDbContext db, NotificationService notify, CancellationToken ct) =>
+        g.MapPost("/tickets/{id:guid}/messages", async (Guid id, TicketReplyBody b, ITenantContext ctx, PayrollDbContext db, NotificationService notify, SaasOptions options, CancellationToken ct) =>
         {
             var t = await db.SupportTickets.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(SupportTicket), id);
             if (string.IsNullOrWhiteSpace(b.Body)) throw new DomainException("Write the reply.", "VALIDATION");
@@ -155,7 +157,8 @@ public static partial class PlatformEndpoints
                 if (t.AssignedToId is null) { t.AssignedToId = ctx.UserId; t.AssignedToName = ctx.UserName; }
                 if (t.RaisedByEmail is { } to)
                     notify.Send(NotificationChannel.Email, to, t.RaisedByName, "support.ticket.answered",
-                        new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject }, nameof(SupportTicket), t.Id, t.TenantId);
+                        new Dictionary<string, string?> { ["ticket"] = t.Number, ["ticket_subject"] = t.Subject }, nameof(SupportTicket), t.Id, t.TenantId,
+                        replyTo: options.SupportEmail); // a reply by email reaches the support inbox
             }
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

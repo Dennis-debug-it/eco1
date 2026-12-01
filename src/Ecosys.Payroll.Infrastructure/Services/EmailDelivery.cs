@@ -81,7 +81,8 @@ public sealed class SmtpEmailSender(ILogger<SmtpEmailSender> log)
         var msg = new MimeMessage { Subject = m.Subject };
         msg.From.Add(new MailboxAddress(s.FromName, s.FromAddress!));
         msg.To.Add(new MailboxAddress(m.RecipientName ?? "", m.Recipient));
-        if (!string.IsNullOrWhiteSpace(s.ReplyTo)) msg.ReplyTo.Add(MailboxAddress.Parse(s.ReplyTo));
+        // A message that invites a reply names where it goes (a person, or the support inbox); otherwise the sender settings do.
+        if ((string.IsNullOrWhiteSpace(m.ReplyTo) ? s.ReplyTo : m.ReplyTo) is { Length: > 0 } replyTo && MailboxAddress.TryParse(replyTo, out var reply)) msg.ReplyTo.Add(reply);
         // The outbox id makes the message id stable, so a retried send is recognisable as the same message.
         msg.MessageId = $"{m.Id:N}@{(s.FromAddress!.Split('@') is [_, var domain] ? domain : "ecosys-payroll")}";
         var body = new BodyBuilder { TextBody = m.Body };

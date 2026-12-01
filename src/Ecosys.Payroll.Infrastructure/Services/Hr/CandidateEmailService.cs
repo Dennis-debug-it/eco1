@@ -148,6 +148,7 @@ public sealed partial class CandidateEmailService(PayrollDbContext db, ITenantCo
     /// <summary>Queues the (possibly edited) email to the candidate; an invitation also goes to the panel with the calendar file.</summary>
     public async Task SendAsync(JobApplication app, CandidateEmailKind kind, Guid? interviewId, string subject, string body, CancellationToken ct)
     {
+        _replyTo = await notify.HiringReplyToAsync(ct);
         subject = (subject ?? "").Trim(); body = (body ?? "").Trim();
         if (subject.Length == 0 || body.Length == 0) throw new DomainException("The email needs a subject and a message.", "VALIDATION");
         if (body.Length > 10000) throw new DomainException("Keep the email under 10,000 characters.", "VALIDATION");
@@ -186,6 +187,7 @@ public sealed partial class CandidateEmailService(PayrollDbContext db, ITenantCo
     /// </summary>
     public async Task InterviewChangedAsync(JobApplication app, InterviewRecord iv, bool notifyCandidate, string? note, CancellationToken ct)
     {
+        _replyTo = await notify.HiringReplyToAsync(ct);
         var (req, company) = await ContextAsync(app, ct);
         var invitedBefore = iv.InvitedPanelEmployeeIds.Count > 0 || iv.InvitedAt is null ? iv.InvitedPanelEmployeeIds : iv.PanelEmployeeIds; // invitations sent before the list was kept
         iv.Sequence++;
@@ -222,6 +224,7 @@ public sealed partial class CandidateEmailService(PayrollDbContext db, ITenantCo
     /// </summary>
     public async Task CancelInterviewAsync(JobApplication app, InterviewRecord iv, string reason, bool notifyCandidate, string? note, CancellationToken ct)
     {
+        _replyTo = await notify.HiringReplyToAsync(ct);
         if (iv.IsCancelled) throw new InvalidStateException("The interview is already cancelled.");
         iv.CancelledAt = DateTimeOffset.UtcNow; iv.CancelledBy = tenant.UserName; iv.CancelReason = reason.Trim();
         if (iv.InvitedAt is not null)
@@ -259,9 +262,12 @@ public sealed partial class CandidateEmailService(PayrollDbContext db, ITenantCo
         $"When: {values["InterviewDate"]} at {values["InterviewTime"]} ({iv.DurationMinutes} minutes)\nWhere: {iv.Location ?? "to be confirmed"}{(iv.MeetingLink is { } l ? $"\nJoin: {l}" : "")}\n\n" +
         "The CV and the place to record your feedback are under Recruitment in Ecosys.";
 
+    /// <summary>Candidates are asked to reply (to confirm, or suggest another time), so replies go to HR, never a no-reply sender.</summary>
+    private string? _replyTo;
+
     private void Queue(string to, string name, string template, string subject, string body, Guid applicationId, string? ics)
     {
-        var m = notify.Enqueue(NotificationChannel.Email, to, name, template, subject, body, nameof(JobApplication), applicationId);
+        var m = notify.Enqueue(NotificationChannel.Email, to, name, template, subject, body, nameof(JobApplication), applicationId, replyTo: _replyTo);
         if (ics is null || m is null) return;
         // The calendar method travels in the content type too: Outlook reads it from there.
         var method = ics.Contains("METHOD:CANCEL") ? "CANCEL" : "REQUEST";

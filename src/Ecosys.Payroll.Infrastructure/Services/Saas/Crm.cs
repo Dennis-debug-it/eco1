@@ -55,11 +55,14 @@ public static class QuotationCalculator
 /// <summary>Builds and sends quotations and emails to leads, through the outbox, as the platform organisation.</summary>
 public sealed class CrmMailer(NotificationService notifications)
 {
+    /// <summary>The operator sending: a customer's reply to a quotation, letter or email goes to them, not a no-reply sender.</summary>
+    public Task<string?> SenderEmailAsync(CancellationToken ct) => notifications.SenderEmailAsync(ct);
+
     /// <summary>
     /// Queues the quotation to its customer with the PDF attached, worded by the quotation template (a message typed
     /// when sending replaces the template's email text). The caller saves.
     /// </summary>
-    public void SendQuotation(Quotation q, Lead lead, DocumentLook look, IReadOnlyDictionary<string, string?> merge, Guid platformTenantId, string? message)
+    public void SendQuotation(Quotation q, Lead lead, DocumentLook look, IReadOnlyDictionary<string, string?> merge, Guid platformTenantId, string? message, string? replyTo = null)
     {
         var to = q.CustomerEmail ?? lead.Email ?? throw new Domain.Common.DomainException("Add the contact's email address to send the quotation.", "VALIDATION");
         var pdf = QuotationRenderer.Render(q, lead, look, merge);
@@ -68,16 +71,16 @@ public sealed class CrmMailer(NotificationService notifications)
         var body = string.IsNullOrWhiteSpace(message)
             ? DocumentMerge.Apply(t.EmailBody ?? "Hello {contact_first_name},\n\nPlease find attached our quotation {number} for {company}, valid until {valid_until}.\n\n{seller}", merge)
             : $"Hello {merge["contact_first_name"]},\n\n{message.Trim()}\n\nThe quotation is attached and valid until {merge["valid_until"]}.\n\n{merge["sender"]}\n{merge["seller"]}";
-        Attach(notifications.Enqueue(NotificationChannel.Email, to, q.CustomerName ?? lead.ContactName, "platform.crm.quotation", subject, body, nameof(Quotation), q.Id, platformTenantId)!,
+        Attach(notifications.Enqueue(NotificationChannel.Email, to, q.CustomerName ?? lead.ContactName, "platform.crm.quotation", subject, body, nameof(Quotation), q.Id, platformTenantId, replyTo: replyTo)!,
             $"{q.Number}{(q.Revision > 0 ? $"-rev{q.Revision}" : "")}.pdf", pdf);
     }
 
     /// <summary>Queues a letter to its recipient with the PDF attached. The caller saves.</summary>
-    public void SendLetter(CompanyLetter l, DocumentLook look, Guid platformTenantId)
+    public void SendLetter(CompanyLetter l, DocumentLook look, Guid platformTenantId, string? replyTo = null)
     {
         if (string.IsNullOrWhiteSpace(l.RecipientEmail)) throw new Domain.Common.DomainException("Add the recipient's email address to send the letter.", "VALIDATION");
         Attach(notifications.Enqueue(NotificationChannel.Email, l.RecipientEmail, l.RecipientName, "platform.document.letter", l.EmailSubject ?? l.Title,
-            l.EmailBody ?? $"Please find attached our letter {l.Number}.", nameof(CompanyLetter), l.Id, platformTenantId)!, $"{l.Number}.pdf", LetterRenderer.Render(l, look));
+            l.EmailBody ?? $"Please find attached our letter {l.Number}.", nameof(CompanyLetter), l.Id, platformTenantId, replyTo: replyTo)!, $"{l.Number}.pdf", LetterRenderer.Render(l, look));
     }
 
     private static void Attach(NotificationMessage m, string name, byte[] pdf)
@@ -86,9 +89,9 @@ public sealed class CrmMailer(NotificationService notifications)
     }
 
     /// <summary>Queues an email to the lead's contact. The caller saves.</summary>
-    public void Email(Lead lead, string subject, string body, Guid platformTenantId)
+    public void Email(Lead lead, string subject, string body, Guid platformTenantId, string? replyTo = null)
     {
         if (string.IsNullOrWhiteSpace(lead.Email)) throw new Domain.Common.DomainException("This lead has no email address.", "VALIDATION");
-        notifications.Enqueue(NotificationChannel.Email, lead.Email, lead.ContactName, "platform.crm.email", subject.Trim(), body.Trim(), nameof(Lead), lead.Id, platformTenantId);
+        notifications.Enqueue(NotificationChannel.Email, lead.Email, lead.ContactName, "platform.crm.email", subject.Trim(), body.Trim(), nameof(Lead), lead.Id, platformTenantId, replyTo: replyTo);
     }
 }

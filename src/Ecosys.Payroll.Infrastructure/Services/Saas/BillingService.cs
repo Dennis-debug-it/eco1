@@ -512,6 +512,7 @@ public sealed class BillingService(PayrollDbContext db, ITenantContext tenant, S
             {
                 TenantId = sub.TenantId, Channel = NotificationChannel.Email, Recipient = email, RecipientName = name, Template = r.OutboxTemplate, Subject = r.Subject, Body = r.Body,
                 EntityType = nameof(Subscription), EntityId = sub.Id, NextAttemptAt = DateTimeOffset.UtcNow, DedupeKey = dedupeKey,
+                ReplyTo = _options.SupportEmail, // questions about an invoice or the account reach support
             });
         }
     }

@@ -278,6 +278,7 @@ public partial class PayrollDbContext(DbContextOptions<PayrollDbContext> options
         {
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
             e.Property(x => x.Recipient).HasConversion(encryptor.RequiredConverter());
+            e.Property(x => x.ReplyTo).HasConversion(encryptor.Converter());
         });
 
         // ---- Finance ----------------------------------------------------------------------

@@ -20,13 +20,15 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
     private string PortalUrl => templates.PortalUrl;
 
     /// <summary>Queues a message and returns it (null when there is no recipient), so a caller can add an attachment.</summary>
-    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null)
+    /// <param name="replyTo">Where replies go, for a message that invites one; otherwise the sender settings decide.</param>
+    public NotificationMessage? Enqueue(NotificationChannel channel, string recipient, string? name, string template, string subject, string body, string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null, string? replyTo = null)
     {
         if (string.IsNullOrWhiteSpace(recipient)) return null;
         var m = new NotificationMessage
         {
             TenantId = tenantId ?? tenant.RequireTenant(), Channel = channel, Recipient = recipient.Trim(), RecipientName = name, Template = template,
             Subject = subject, Body = body, EntityType = entityType, EntityId = entityId, NextAttemptAt = DateTimeOffset.UtcNow, DedupeKey = dedupeKey,
+            ReplyTo = string.IsNullOrWhiteSpace(replyTo) ? null : replyTo.Trim(),
         };
         db.NotificationMessages.Add(m);
         return m;
@@ -37,12 +39,27 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
     /// it may have one, else Ecosys's, else the shipped one.
     /// </summary>
     public NotificationMessage? Send(NotificationChannel channel, string recipient, string? name, string key, IReadOnlyDictionary<string, string?> values,
-        string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null)
+        string? entityType = null, Guid? entityId = null, Guid? tenantId = null, string? dedupeKey = null, string? replyTo = null)
     {
         if (string.IsNullOrWhiteSpace(recipient)) return null;
         var tid = tenantId ?? tenant.RequireTenant();
         var r = templates.Render(key, tid, name, values);
-        return Enqueue(channel, recipient, name, r.OutboxTemplate, r.Subject, r.Body, entityType, entityId, tid, dedupeKey);
+        return Enqueue(channel, recipient, name, r.OutboxTemplate, r.Subject, r.Body, entityType, entityId, tid, dedupeKey, replyTo);
+    }
+
+    /// <summary>The signed-in person's own email address: replies to a message they sent go back to them.</summary>
+    public async Task<string?> SenderEmailAsync(CancellationToken ct) => tenant.UserId is not { } id ? null
+        : await db.Users.Where(u => u.Id == id).Select(u => u.Email).FirstOrDefaultAsync(ct);
+
+    /// <summary>
+    /// Where a candidate's reply goes: the organisation's reply-to (a shared HR inbox, Settings > Email sender) if it set
+    /// one, otherwise the person in HR who sent the email.
+    /// </summary>
+    public async Task<string?> HiringReplyToAsync(CancellationToken ct)
+    {
+        var tid = tenant.RequireTenant();
+        var shared = await db.TenantEmailSettings.Where(s => s.TenantId == tid).Select(s => s.ReplyTo).FirstOrDefaultAsync(ct);
+        return string.IsNullOrWhiteSpace(shared) ? await SenderEmailAsync(ct) : shared;
     }
 
     /// <summary>Email, plus WhatsApp when there is a phone number.</summary>
@@ -143,7 +160,7 @@ public sealed class EcosysNotificationSender(HttpClient http, IConfiguration con
             Content = JsonContent.Create(new
             {
                 channel = m.Channel.ToString().ToLowerInvariant(), to = m.Recipient, toName = m.RecipientName, template = m.Template,
-                subject = m.Subject, body = m.Body, html, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll",
+                subject = m.Subject, body = m.Body, html, tenantId = m.TenantId, idempotencyKey = m.Id, source = "ecosys-payroll", replyTo = m.ReplyTo,
                 attachments = m.AttachmentContent is null ? null : new[]
                 {
                     new { fileName = m.AttachmentName, contentType = m.AttachmentContentType, content = m.AttachmentIsBase64 ? m.AttachmentContent : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(m.AttachmentContent)) },

@@ -37,6 +37,20 @@ public class EmailDeliveryTests
     }
 
     [Fact]
+    public void A_message_that_invites_a_reply_names_its_own_reply_address()
+    {
+        var settings = new EmailSettings(true, "mail.example", 587, SmtpSecurity.StartTls, null, null, "noreply@ecosys.example", "Ecosys Payroll", null);
+        // Without one, replies fall to the sender settings (here none: the no-reply sender).
+        Assert.Empty(SmtpEmailSender.Build(settings, Message("Your code")).ReplyTo);
+        var invite = Message("Please reply to confirm you can attend."); invite.ReplyTo = "hr@savanna.example";
+        Assert.Equal("hr@savanna.example", SmtpEmailSender.Build(settings, invite).ReplyTo.Mailboxes.Single().Address);
+        // It wins over the settings' own reply-to, and a malformed address is left out rather than failing the send.
+        Assert.Equal("hr@savanna.example", SmtpEmailSender.Build(settings with { ReplyTo = "sales@ecosys.example" }, invite).ReplyTo.Mailboxes.Single().Address);
+        invite.ReplyTo = "not an address";
+        Assert.Empty(SmtpEmailSender.Build(settings, invite).ReplyTo);
+    }
+
+    [Fact]
     public async Task Unfinished_smtp_settings_fail_so_the_outbox_retries_instead_of_dropping_the_email()
     {
         var settings = new EmailSettings(true, null, 587, SmtpSecurity.StartTls, null, null, null, "Ecosys Payroll", null);

@@ -216,7 +216,8 @@ public sealed partial class OfferLetterService(PayrollDbContext db, TenantContex
             link = $"{(config["Payroll:PortalUrl"] ?? "https://payroll.ecosys.example").TrimEnd('/')}/offer/{token}";
             var company = await db.LegalEntities.Where(e => e.Id == l.LegalEntityId).Select(e => e.Name).FirstAsync(ct);
             notify.Send(NotificationChannel.Email, app.Email, app.FirstName, "recruitment.offer.sent",
-                new Dictionary<string, string?> { ["company"] = company, ["job"] = l.JobTitle, ["link"] = link, ["respond_by"] = l.AcceptBy.ToString("d MMMM yyyy") }, nameof(OfferLetter), l.Id);
+                new Dictionary<string, string?> { ["company"] = company, ["job"] = l.JobTitle, ["link"] = link, ["respond_by"] = l.AcceptBy.ToString("d MMMM yyyy") }, nameof(OfferLetter), l.Id,
+                replyTo: await notify.HiringReplyToAsync(ct)); // questions about the offer reach HR
         }
         app.OfferStatus = "Sent";
         audit.Record("recruitment.offer_letter.sent", nameof(OfferLetter), l.Id, new { l.Reference, l.AcceptBy, emailLink }, l.LegalEntityId);

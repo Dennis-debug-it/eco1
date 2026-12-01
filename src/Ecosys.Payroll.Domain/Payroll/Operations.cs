@@ -52,4 +52,9 @@ public class NotificationMessage : TenantEntity
     public bool AttachmentIsBase64 { get; set; }
     /// <summary>What makes a reminder "the same one" (an invoice number, a trial's end date), so editing a template's subject never resends it.</summary>
     public string? DedupeKey { get; set; }
+    /// <summary>
+    /// Where replies to this message go, ahead of the sender settings' reply-to. Set on messages that invite a reply
+    /// (candidate emails, quotations, support), so a reply reaches a person rather than an unattended sender address.
+    /// </summary>
+    public string? ReplyTo { get; set; }
 }

@@ -28,6 +28,7 @@ public sealed class SaasFixture : PayrollApiFixture
         ["Mpesa:CallbackSecret"] = "mpesa-test-secret",
         ["Mpesa:CallbackBaseUrl"] = "https://payroll.test",
         ["Usage:Enabled"] = "false", // tests take usage snapshots themselves
+        ["Saas:SupportEmail"] = "support@ecosys.example",
     };
 
     /// <summary>Stands in for Safaricom: records each payment prompt and hands back an id.</summary>

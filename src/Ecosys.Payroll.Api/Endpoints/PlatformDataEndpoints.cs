@@ -43,7 +43,7 @@ public static partial class PlatformEndpoints
             });
         }).Need(PlatformPermissions.DataManage);
 
-        g.MapPost("/data/deletions", async (ScheduleDeletionBody b, ITenantContext ctx, PayrollDbContext db, NotificationService notify, CancellationToken ct) =>
+        g.MapPost("/data/deletions", async (ScheduleDeletionBody b, ITenantContext ctx, PayrollDbContext db, NotificationService notify, Ecosys.Payroll.Infrastructure.Services.Saas.SaasOptions options, CancellationToken ct) =>
         {
             var t = await CustomerAsync(db, b.TenantId, ct);
             if (string.IsNullOrWhiteSpace(b.Reason)) throw new DomainException("Give the reason (e.g. the cancellation and the retention policy).", "VALIDATION");
@@ -66,7 +66,7 @@ public static partial class PlatformEndpoints
             var admins = (await db.Users.Where(u => u.TenantId == t.Id && u.IsActive).ToListAsync(ct)).Where(u => u.Roles.Contains(Roles.TenantAdministrator));
             foreach (var a in admins)
                 notify.Send(NotificationChannel.Email, a.Email, a.DisplayName, "data.deletion.notice", new Dictionary<string, string?> { ["organisation"] = t.Name, ["date"] = d.EarliestOn.ToString("d MMMM yyyy") },
-                    nameof(DeletionRequest), d.Id, t.Id);
+                    nameof(DeletionRequest), d.Id, t.Id, replyTo: options.SupportEmail); // it asks them to reply if they need a copy first
             OperatorAudit(db, ctx, "platform.data.deletion_scheduled", new { organisation = t.Name, t.Slug, d.EarliestOn, d.Reason });
             await db.SaveChangesAsync(ct);
             return Results.Ok(d);
