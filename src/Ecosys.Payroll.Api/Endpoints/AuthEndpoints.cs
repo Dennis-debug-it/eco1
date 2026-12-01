@@ -330,6 +330,8 @@ public static class AuthEndpoints
             if (invite && config["Auth:Mode"] == "Ecosys") return Results.Problem("Accounts sign in through the shared Ecosys identity service on this server.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (req.EmployeeId is { } taken && await db.Users.AnyAsync(x => x.EmployeeId == taken, ct)) return Results.Problem("That employee is already linked to another account.", statusCode: 409);
+            if (await PayAccessProblemAsync(ctx, db, req.Email, req.EmployeeId, knownPassword: !invite, ct) is { } payProblem)
+                return Results.Problem(payProblem, statusCode: 403, title: "Link needs pay access");
             if (await db.Users.AnyAsync(x => x.Email == req.Email.ToLowerInvariant(), ct)) return Results.Problem("A user with that email already exists.", statusCode: 409);
             if (req.Roles.Any(r => r != Roles.Employee)) await subs.EnsureCanAddUsersAsync(1, ct);
             var u = new User { Email = req.Email.ToLowerInvariant(), DisplayName = req.DisplayName, Roles = req.Roles, EmployeeId = req.EmployeeId, LegalEntityIds = req.LegalEntityIds ?? [], Phone = Phone(req.Phone) };
@@ -376,6 +378,9 @@ public static class AuthEndpoints
                 return Results.Problem("You can't deactivate yourself or change your own roles. Ask another administrator.", statusCode: 400);
             if (req.EmployeeId is { } emp && !await db.Employees.AnyAsync(e => e.Id == emp, ct)) return Results.Problem("Unknown employee.", statusCode: 400);
             if (req.EmployeeId is { } taken && taken != u.EmployeeId && await db.Users.AnyAsync(x => x.EmployeeId == taken && x.Id != id, ct)) return Results.Problem("That employee is already linked to another account.", statusCode: 409);
+            // A password an administrator handed over, not yet replaced by its owner, counts as known to the administrators.
+            if (req.EmployeeId != u.EmployeeId && await PayAccessProblemAsync(ctx, db, u.Email, req.EmployeeId, knownPassword: u.MustChangePassword && u.PasswordHash is not null, ct) is { } payProblem)
+                return Results.Problem(payProblem, statusCode: 403, title: "Link needs pay access");
             if (string.IsNullOrWhiteSpace(req.DisplayName)) return Results.Problem("Enter a display name.", statusCode: 400);
 
             // Becoming a staff account (reactivated, or given a role beyond Employee) needs room under the plan.
@@ -410,6 +415,8 @@ public static class AuthEndpoints
             {
                 if (!EmployeeOnly(u.Roles))
                     return Results.Problem("Accounts with more than employee access get an emailed reset link, so that only their owner knows the password.", statusCode: 403, title: "Send a reset link instead");
+                if (await PayAccessProblemAsync(ctx, db, u.Email, u.EmployeeId, knownPassword: true, ct) is { } payProblem)
+                    return Results.Problem(payProblem, statusCode: 403, title: "Send a reset link instead");
                 var password = TemporaryPassword();
                 u.PasswordHash = PasswordHasher.Hash(password);
                 u.MustChangePassword = true; u.PasswordChangedAt = now;
@@ -482,6 +489,23 @@ public static class AuthEndpoints
 
     /// <summary>An account with no access beyond self-service.</summary>
     private static bool EmployeeOnly(IEnumerable<string> roles) => roles.All(r => r == Roles.Employee);
+
+    /// <summary>
+    /// An account linked to an employee record shows that record's payslips. Whoever can't see pay (HR administrators) must
+    /// never end up holding such an account's password: the link goes only to an account with the record's own email address
+    /// (so its invitation reaches the employee), and only to an account whose password isn't one an administrator handed over.
+    /// Holders of salary.read see pay anyway. Returns why not, or null.
+    /// </summary>
+    private static async Task<string?> PayAccessProblemAsync(ITenantContext ctx, PayrollDbContext db, string accountEmail, Guid? employeeId, bool knownPassword, CancellationToken ct)
+    {
+        if (employeeId is not { } eid || ctx.Has(Permissions.SalaryRead)) return null;
+        if (knownPassword)
+            return "Self-service shows this person's payslips, so their password can't be one you set: they choose it from an emailed invitation or reset link. Or ask an administrator who can see pay.";
+        var email = await db.Employees.Where(e => e.Id == eid).Select(e => e.Email).FirstOrDefaultAsync(ct);
+        if (!string.Equals(email?.Trim(), accountEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+            return "Self-service shows this person's payslips, so the account must use the email address on their employee record. Or ask an administrator who can see pay to link it.";
+        return null;
+    }
 
     /// <summary>
     /// Who may create, change, reset or unlock an account. Tenant administrators (users.manage) handle every account; other

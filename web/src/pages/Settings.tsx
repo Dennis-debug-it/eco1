@@ -91,7 +91,11 @@ function Users() {
   // Staff accounts are always invited by email, so only their owner knows the password. An employee-only account can
   // instead get a password to hand over in person (people without a work mailbox).
   const [handOver, setHandOver] = useState(false)
-  const withPassword = handOver && f.roles.length > 0 && employeeOnly(f.roles)
+  // Self-service shows a linked person's payslips, so someone who can't see pay never sets that account's password
+  // (the server refuses it too).
+  const seesPay = can(P.SalaryRead)
+  const canHandOver = (linked: boolean) => seesPay || !linked
+  const withPassword = handOver && f.roles.length > 0 && employeeOnly(f.roles) && canHandOver(!!f.employeeId)
   const [notice, setNotice] = useState<string | null>(null)
   const m = useMutation({
     mutationFn: () => api.post<{ invited: boolean; email: string }>('/api/payroll/auth/users', { ...f, password: withPassword ? f.password : null, employeeId: f.employeeId || null, phone: f.phone || null }),
@@ -125,7 +129,7 @@ function Users() {
               {u.isActive && (u.invitation
                 ? <button className="btn sm" disabled={invite.isPending} onClick={() => { if (confirm(`Email ${u.displayName} a new invitation link? The earlier one stops working.`)) invite.mutate(u) }}>Resend invitation</button>
                 : <button className="btn sm" onClick={() => { if (confirm(`Email ${u.displayName} a link to choose a new password? Their current sessions end.`)) resetPwd.mutate({ u, temporary: false }) }}>Send reset link</button>)}
-              {u.isActive && employeeOnly(u.roles) && <button className="btn sm" onClick={() => { if (confirm(`Issue a one-time password for ${u.displayName} to hand over in person? Their current sessions end.`)) resetPwd.mutate({ u, temporary: true }) }}>One-time password</button>}
+              {u.isActive && employeeOnly(u.roles) && canHandOver(!!u.employeeId) && <button className="btn sm" onClick={() => { if (confirm(`Issue a one-time password for ${u.displayName} to hand over in person? Their current sessions end.`)) resetPwd.mutate({ u, temporary: true }) }}>One-time password</button>}
               {u.mfaEnabled && <button className="btn sm" onClick={() => { if (confirm(`Reset two-step verification for ${u.displayName}? They will need to enrol again.`)) reset.mutate(u.id) }}>Reset 2-step</button>}</>}</td></tr>)}</tbody></table></div>}</div>
         <div className="card"><h2>Roles and permissions</h2>{roles.isLoading ? <Loading /> : <table><thead><tr><th>Role</th><th>Permissions</th></tr></thead><tbody>{roles.data?.map(r => <tr key={r.role}><td><b>{human(r.role)}</b></td><td style={{ whiteSpace: 'normal' }} className="small mono">{r.permissions.join(' · ')}</td></tr>)}</tbody></table>}</div>
       </div>
@@ -140,7 +144,8 @@ function Users() {
         <h3>Roles</h3>{assignable.map(r => <label key={r} className="field inline"><input type="checkbox" checked={f.roles.includes(r)} onChange={() => toggle(r)} /> {human(r)}</label>)}
         {les.data && les.data.length > 1 && <><h3>Restrict to legal entities (none = all)</h3>{les.data.map(l => <label key={l.id} className="field inline"><input type="checkbox" checked={f.legalEntityIds.includes(l.id)} onChange={() => setF({ ...f, legalEntityIds: f.legalEntityIds.includes(l.id) ? f.legalEntityIds.filter(x => x !== l.id) : [...f.legalEntityIds, l.id] })} /> {l.name}</label>)}</>}
         <h3>Password</h3>
-        {f.roles.length > 0 && employeeOnly(f.roles) && <label className="field inline"><input type="checkbox" checked={handOver} onChange={e => setHandOver(e.target.checked)} /> Set a password to hand over in person instead (for someone without a work mailbox)</label>}
+        {!seesPay && f.employeeId && <p className="small muted">Use the email address on their employee record: self-service shows their payslips, so the invitation must reach them.</p>}
+        {f.roles.length > 0 && employeeOnly(f.roles) && canHandOver(!!f.employeeId) && <label className="field inline"><input type="checkbox" checked={handOver} onChange={e => setHandOver(e.target.checked)} /> Set a password to hand over in person instead (for someone without a work mailbox)</label>}
         {withPassword
           ? <Field label="Temporary password * (10+ chars; they change it at first sign-in)"><PasswordInput value={f.password} onChange={e => setF({ ...f, password: e.target.value })} /></Field>
           : <p className="small muted">We'll email {f.email || 'them'} an invitation to choose their own password. The link works for 3 days; you can resend it from this list if it expires.</p>}

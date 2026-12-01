@@ -75,4 +75,33 @@ public class EmployeeLinkTests(PayrollApiFixture app)
         await admin.PostJson($"{B}/auth/users", new { email = "second@link-rules.test", displayName = "Second", password = "Correct-Horse-9-Battery", roles = new[] { Roles.Employee }, employeeId = adminEmployee }, HttpStatusCode.Conflict);
         Assert.NotEqual(adminEmployee, ceo);
     }
+
+    [Fact]
+    public async Task Someone_who_cant_see_pay_never_holds_the_password_of_an_account_showing_someone_elses_payslips()
+    {
+        var (_, _, ceo) = await SeedAsync("link-pay");
+        var hr = await app.LoginAsync("hr@link-pay.test", "link-pay");
+        const string pwd = "Correct-Horse-9-Battery";
+
+        // A password HR sets, on an account linked to the CEO's record: refused, whatever the email.
+        await hr.PostJson($"{B}/auth/users", new { email = "ceo@link-pay.test", displayName = "Chief", password = pwd, roles = new[] { Roles.Employee }, employeeId = ceo }, HttpStatusCode.Forbidden);
+        // An invitation to an address of HR's choosing: refused. To the address on the record: fine, it reaches the CEO.
+        await hr.PostJson($"{B}/auth/users", new { email = "mine@elsewhere.test", displayName = "Chief", roles = new[] { Roles.Employee }, employeeId = ceo }, HttpStatusCode.Forbidden);
+        var invited = (await hr.PostJson($"{B}/auth/users", new { email = "CEO@link-pay.test", displayName = "Chief", roles = new[] { Roles.Employee }, employeeId = ceo }, HttpStatusCode.Created))["id"].Id();
+        // ...and HR can't then hand that account a one-time password.
+        await hr.PostJson($"{B}/auth/users/{invited}/password", new { temporary = true }, HttpStatusCode.Forbidden);
+        await hr.PostJson($"{B}/auth/users/{invited}/password", new { temporary = false });
+
+        // An account with a handed-over password, linked afterwards: refused, even with the matching email.
+        var unlinked = (await hr.PostJson($"{B}/auth/users", new { email = "helper@link-pay.test", displayName = "Helper", password = pwd, roles = new[] { Roles.Employee } }, HttpStatusCode.Created))["id"].Id();
+        await app.WithDbAsync(null, async db => { (await db.Employees.FirstAsync(e => e.Id == ceo)).Email = null; return await db.SaveChangesAsync(); });
+        await hr.PutJson($"{B}/auth/users/{invited}", new { displayName = "Chief", roles = new[] { Roles.Employee }, employeeId = (Guid?)null, isActive = true }, HttpStatusCode.NoContent);
+        await app.WithDbAsync(null, async db => { (await db.Employees.FirstAsync(e => e.Id == ceo)).Email = "helper@link-pay.test"; return await db.SaveChangesAsync(); });
+        await hr.PutJson($"{B}/auth/users/{unlinked}", new { displayName = "Helper", roles = new[] { Roles.Employee }, employeeId = ceo, isActive = true }, HttpStatusCode.Forbidden);
+
+        // An administrator who sees pay keeps the hand-over for people without a work mailbox.
+        var admin = await app.LoginAsync("owner@link-pay.test", "link-pay");
+        await admin.PutJson($"{B}/auth/users/{unlinked}", new { displayName = "Helper", roles = new[] { Roles.Employee }, employeeId = ceo, isActive = true }, HttpStatusCode.NoContent);
+        await admin.PostJson($"{B}/auth/users/{unlinked}/password", new { temporary = true });
+    }
 }
