@@ -86,6 +86,10 @@ public static class EmailTemplateCatalog
             "Your pay account details changed",
             "Hello {first_name}, {account} has been verified on your payroll record and your pay will now go there. If you didn't ask for this, contact HR immediately.",
             [F("account", "Bank and last digits only", "KCB account ******7890")], ["account"], OutboxTemplate: "employee.bank.changed"),
+        new("employee.email.changed", Security, "Email address changed", "Tells an employee, at their old address, that the email on their record changed (catches someone redirecting their invitations and resets).",
+            "The email on your employee record changed",
+            "Hello {first_name}, {by} changed the email address on your employee record at {organisation} from this address to {new_email} at {time}. Invitations and password links now go there. If you didn't ask for this, contact HR immediately.",
+            [By, Organisation, Time, F("new_email", "The new address, partly hidden", "a****@gmail.com")], ["new_email", "time"]),
 
         // ---- Accounts & support access
         new("platform.welcome", Accounts, "Welcome: organisation opened", "Ecosys opened an organisation; its administrator chooses a password.",

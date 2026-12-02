@@ -121,7 +121,7 @@ public sealed class RoutingNotificationSender(PlatformSettingsService settings, 
     /// Messages that always go through the platform's server: sign-in and security (a broken or hostile organisation mail
     /// server must not stop codes and resets, or hide a changed bank account), and Ecosys's own messages.
     /// </summary>
-    public static readonly string[] PlatformOnlyPrefixes = [.. Domain.Billing.UsageMeters.OwnTemplatePrefixes, "signup.", "tenant.", "employee.bank."];
+    public static readonly string[] PlatformOnlyPrefixes = [.. Domain.Billing.UsageMeters.OwnTemplatePrefixes, "signup.", "tenant.", "employee.bank.", "employee.email."];
 
     public static bool PlatformOnly(string template) => PlatformOnlyPrefixes.Any(template.StartsWith);
 

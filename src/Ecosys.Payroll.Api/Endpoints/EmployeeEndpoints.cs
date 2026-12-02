@@ -58,13 +58,14 @@ public static class EmployeeEndpoints
     }
 
     /// <summary>Replaces an employee's details, recording a new employment record when the job changes.</summary>
-    internal static async Task<Employee> UpdateAsync(Guid id, Employee body, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, CancellationToken ct)
+    internal static async Task<Employee> UpdateAsync(Guid id, Employee body, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, NotificationService notify, CancellationToken ct)
     {
         ctx.Require(Permissions.EmployeesWrite);
         var e = await db.Employees.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException(nameof(Employee), id);
         ctx.RequireLegalEntity(e.LegalEntityId);
         // Returning a leaver to the books counts against the plan's employee limit.
         if (!SubscriptionService.CountedStatuses.Contains(e.Status) && SubscriptionService.CountedStatuses.Contains(body.Status)) await plan.EnsureCanAddEmployeesAsync(1, ct);
+        var oldEmail = e.Email;
         var employmentChanged = e.EmploymentType != body.EmploymentType || e.Status != body.Status || e.JobTitle != body.JobTitle || e.DepartmentId != body.DepartmentId
                                 || e.BranchId != body.BranchId || e.CostCentreId != body.CostCentreId || e.PayrollGroupId != body.PayrollGroupId;
         e.FirstName = body.FirstName; e.MiddleName = body.MiddleName; e.LastName = body.LastName; e.NationalId = body.NationalId; e.PassportNumber = body.PassportNumber;
@@ -84,7 +85,14 @@ public static class EmployeeEndpoints
             foreach (var r in open) r.EffectiveTo = today.AddDays(-1);
             db.EmploymentRecords.Add(new EmploymentRecord { LegalEntityId = e.LegalEntityId, EmployeeId = id, EffectiveFrom = today, EmploymentType = e.EmploymentType, Status = e.Status, JobTitle = e.JobTitle, DepartmentId = e.DepartmentId, BranchId = e.BranchId, CostCentreId = e.CostCentreId, PayrollGroupId = e.PayrollGroupId, ChangeReason = "Updated" });
         }
-        audit.Record("employee.updated", nameof(Employee), id, new { e.EmployeeNumber, employmentChanged }, e.LegalEntityId);
+        var emailChanged = !string.Equals(oldEmail?.Trim(), e.Email?.Trim(), StringComparison.OrdinalIgnoreCase);
+        audit.Record("employee.updated", nameof(Employee), id, new { e.EmployeeNumber, employmentChanged, emailChanged }, e.LegalEntityId);
+        // Like a bank change: the person hears about it at the address they had, in case it wasn't them.
+        if (emailChanged && !string.IsNullOrWhiteSpace(oldEmail))
+        {
+            var organisation = await db.Tenants.Where(t => t.Id == e.TenantId).Select(t => t.Name).FirstAsync(ct);
+            notify.EmployeeEmailChanged(e, oldEmail, ctx.UserName ?? "Someone", organisation);
+        }
         await db.SaveChangesAsync(ct);
         return e;
     }
@@ -177,8 +185,8 @@ public static class EmployeeEndpoints
             return Results.Created($"/api/payroll/employees/{e.Id}", e);
         });
 
-        g.MapPut("/{id:guid}", async (Guid id, Employee body, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, CancellationToken ct) =>
-            Results.Ok(await UpdateAsync(id, body, ctx, db, audit, plan, ct)));
+        g.MapPut("/{id:guid}", async (Guid id, Employee body, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, NotificationService notify, CancellationToken ct) =>
+            Results.Ok(await UpdateAsync(id, body, ctx, db, audit, plan, notify, ct)));
 
         g.MapPut("/{id:guid}/statutory", async (Guid id, EmployeeStatutoryDetails body, ITenantContext ctx, PayrollDbContext db, AuditService audit, CancellationToken ct) =>
             Results.Ok(await SaveStatutoryAsync(id, body, ctx, db, audit, ct)));

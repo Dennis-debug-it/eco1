@@ -104,4 +104,29 @@ public class EmployeeLinkTests(PayrollApiFixture app)
         await admin.PutJson($"{B}/auth/users/{unlinked}", new { displayName = "Helper", roles = new[] { Roles.Employee }, employeeId = ceo, isActive = true }, HttpStatusCode.NoContent);
         await admin.PostJson($"{B}/auth/users/{unlinked}/password", new { temporary = true });
     }
+
+    [Fact]
+    public async Task Changing_an_employees_email_alerts_the_old_address_with_the_new_one_masked()
+    {
+        var (_, _, ceo) = await SeedAsync("link-email");
+        var hr = await app.LoginAsync("hr@link-email.test", "link-email");
+        var emp = (await hr.GetJson($"{B}/employees/{ceo}"))["employee"]!.AsObject();
+
+        emp["phone"] = "0722 555 111"; // other edits alone send nothing
+        await hr.PutJson($"{B}/employees/{ceo}", emp);
+        emp["email"] = "CEO@link-email.test"; // nor does a change of case
+        await hr.PutJson($"{B}/employees/{ceo}", emp);
+        Assert.Equal(0, await app.WithDbAsync(null, db => db.NotificationMessages.CountAsync(m => m.EntityId == ceo && m.Template == "employee.email.changed")));
+
+        emp["email"] = "helen.private@elsewhere.test";
+        await hr.PutJson($"{B}/employees/{ceo}", emp);
+        var sent = await app.WithDbAsync(null, db => db.NotificationMessages.Where(m => m.EntityId == ceo && m.Template == "employee.email.changed").ToListAsync());
+        var m = Assert.Single(sent);
+        Assert.Equal("ceo@link-email.test", m.Recipient);       // the address they had
+        Assert.Contains("h****@elsewhere.test", m.Body);
+        Assert.DoesNotContain("helen.private", m.Body + m.Subject); // the new address, masked
+        Assert.Contains("Helen", m.Body);                            // who changed it
+        Assert.True(Ecosys.Payroll.Infrastructure.Services.RoutingNotificationSender.PlatformOnly(m.Template)); // never through the organisation's own server
+        Assert.True(await app.WithDbAsync(null, db => db.PayrollAuditLogs.AnyAsync(a => a.Action == "employee.updated" && a.EntityId == ceo && a.Details!.Contains("\"emailChanged\":true"))));
+    }
 }

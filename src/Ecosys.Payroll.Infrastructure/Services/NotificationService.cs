@@ -111,6 +111,25 @@ public sealed class NotificationService(PayrollDbContext db, ITenantContext tena
             new Dictionary<string, string?> { ["account"] = $"{account.BankName ?? account.Method.ToString()} account {FieldEncryptor.Mask(account.AccountNumber)}" },
             nameof(Domain.Employees.EmployeeBankAccount), account.Id, e.TenantId);
 
+    /// <summary>
+    /// Tells the employee at their previous address that the email on their record changed. Whoever controls the address
+    /// receives the invitations and password links for that person's self-service, which shows their payslips, so a change
+    /// they didn't ask for must reach them. Only email: the new address is masked.
+    /// </summary>
+    public void EmployeeEmailChanged(Domain.Employees.Employee e, string oldEmail, string by, string organisation) =>
+        Send(NotificationChannel.Email, oldEmail, e.FirstName, "employee.email.changed", new Dictionary<string, string?>
+        {
+            ["by"] = by, ["organisation"] = organisation, ["time"] = LocalTime(DateTimeOffset.UtcNow), ["new_email"] = MaskEmail(e.Email),
+        }, nameof(Domain.Employees.Employee), e.Id, e.TenantId);
+
+    /// <summary>"amina@savanna.example" → "a****@savanna.example"; no address → "no address".</summary>
+    public static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return "no address";
+        var at = email.IndexOf('@');
+        return at <= 0 ? "****" : $"{email[0]}****{email[at..]}"; // a fixed width, so the length doesn't show
+    }
+
     /// <summary>Acknowledges a careers-page application. Says nothing about the candidate's chances or the salary.</summary>
     public void ApplicationReceived(Domain.Hr.JobApplication a, string jobTitle, string company) =>
         Send(NotificationChannel.Email, a.Email, a.FirstName, "recruitment.application.received", new Dictionary<string, string?> { ["job"] = jobTitle, ["company"] = company },

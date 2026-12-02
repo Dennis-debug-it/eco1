@@ -174,7 +174,7 @@ public static class PublicApiEndpoints
             return TypedResults.Created($"{Prefix}/employees/{e.Id}", (await ToV1Async([e], ctx, db, ct))[0]);
         }).WithTags("Employees").WithSummary("Add an employee. Send an Idempotency-Key header so a retry can't add them twice.");
 
-        v1.MapPatch("/employees/{id:guid}", async (Guid id, V1EmployeeInput input, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, CancellationToken ct) =>
+        v1.MapPatch("/employees/{id:guid}", async (Guid id, V1EmployeeInput input, ITenantContext ctx, PayrollDbContext db, AuditService audit, SubscriptionService plan, NotificationService notify, CancellationToken ct) =>
         {
             ctx.Require(Permissions.EmployeesWrite);
             var current = await LoadEmployeeAsync(id, ctx, db, ct);
@@ -193,7 +193,7 @@ public static class PublicApiEndpoints
             };
             Apply(body, input);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var e = await EmployeeEndpoints.UpdateAsync(id, body, ctx, db, audit, plan, ct);
+            var e = await EmployeeEndpoints.UpdateAsync(id, body, ctx, db, audit, plan, notify, ct);
             await SaveStatutoryAsync(e, input, ctx, db, audit, ct);
             await tx.CommitAsync(ct);
             return (await ToV1Async([e], ctx, db, ct))[0];
