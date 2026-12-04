@@ -1,5 +1,7 @@
 import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { api, ApiError, fmt, saveBlob, type PreviewRequest } from '../lib/api'
+import { isDocx, readDocx, type DocxDocument } from '../lib/docx'
+import { DocxView } from './DocxView'
 
 export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
   return (
@@ -159,11 +161,12 @@ export function FileLink({ id, label = 'View' }: { id?: string | null; label?: s
   return <button className="btn sm" onClick={() => api.preview(`/api/payroll/files/${id}?view=true`, `/api/payroll/files/${id}`)}>{label}</button>
 }
 
-type Preview = { name: string; kind: 'pdf' | 'image' | 'other'; src?: string; blob: Blob; downloadUrl?: string }
+type Preview = { name: string; kind: 'pdf' | 'image' | 'docx' | 'other'; src?: string; docx?: DocxDocument; blob: Blob; downloadUrl?: string }
 
 /**
- * Only PDFs and raster images are shown inline, recognised by their first bytes rather than by name or declared type, so an
- * uploaded HTML or SVG file can never run inside the app. Everything else (Word, Excel, CSV) is offered as a download.
+ * PDFs, raster images and Word (.docx) documents are shown inline, recognised by their first bytes and structure rather than
+ * by name or declared type, so an uploaded HTML or SVG file can never run inside the app. A Word document is read into
+ * React elements (lib/docx), never inserted as HTML. Everything else (Excel, CSV, old .doc) is offered as a download.
  */
 async function sniff(blob: Blob): Promise<{ kind: Preview['kind']; type?: string }> {
   const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
@@ -173,7 +176,14 @@ async function sniff(blob: Blob): Promise<{ kind: Preview['kind']; type?: string
   if (starts(0xff, 0xd8, 0xff)) return { kind: 'image', type: 'image/jpeg' }
   if (starts(0x47, 0x49, 0x46, 0x38)) return { kind: 'image', type: 'image/gif' }
   if (starts(0x52, 0x49, 0x46, 0x46) && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { kind: 'image', type: 'image/webp' }
+  if (await isDocx(blob)) return { kind: 'docx', type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
   return { kind: 'other' }
+}
+
+/** Frees the object URLs a preview made (the file itself, and a Word document's pictures). */
+function release(d: Preview | null) {
+  if (d?.src) URL.revokeObjectURL(d.src)
+  d?.docx?.images.forEach(u => URL.revokeObjectURL(u))
 }
 
 /** Mounted once in the app shell; shows documents requested with api.preview. */
@@ -189,13 +199,16 @@ export function FilePreviewHost() {
         const { blob, name } = await api.fetchFile(url)
         const { kind, type } = await sniff(blob)
         const typed = type ? new Blob([blob], { type }) : blob
-        setDoc(d => { if (d?.src) URL.revokeObjectURL(d.src); return { name, kind, blob: typed, downloadUrl, src: kind === 'other' ? undefined : URL.createObjectURL(typed) } })
+        // A Word file that can't be read (damaged, encrypted, too large) still offers the download.
+        const docx = kind === 'docx' ? await readDocx(typed).catch(() => undefined) : undefined
+        const shown = kind === 'docx' && !docx ? 'other' : kind
+        setDoc(d => { release(d); return { name, kind: shown, blob: typed, downloadUrl, docx, src: shown === 'pdf' || shown === 'image' ? URL.createObjectURL(typed) : undefined } })
       } catch (err) { setError(err) } finally { setBusy(false) }
     }
     window.addEventListener('ecosys:preview', open)
     return () => window.removeEventListener('ecosys:preview', open)
   }, [])
-  const close = () => { setDoc(d => { if (d?.src) URL.revokeObjectURL(d.src); return null }); setError(null) }
+  const close = () => { setDoc(d => { release(d); return null }); setError(null) }
   const save = async () => {
     if (!doc) return
     try { if (doc.downloadUrl) await api.download(doc.downloadUrl); else saveBlob(doc.blob, doc.name) } catch (err) { setError(err) }
@@ -207,6 +220,10 @@ export function FilePreviewHost() {
       <ErrorBox error={error} />
       {doc?.kind === 'pdf' && <iframe className="doc-preview" src={doc.src} title={doc.name} />}
       {doc?.kind === 'image' && <div className="doc-preview image"><img src={doc.src} alt={doc.name} /></div>}
+      {doc?.kind === 'docx' && doc.docx && <>
+        <DocxView doc={doc.docx} title={doc.name} />
+        <p className="small muted" style={{ margin: '6px 0 0' }}>A reading view of the Word document: page layout, headers and footers may differ. Download it for the original.</p>
+      </>}
       {doc?.kind === 'other' && <p className="muted">This file type can't be shown here. Download it to open it on your device.</p>}
       <div className="actions" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
         <button className="btn" onClick={close}>Close</button>

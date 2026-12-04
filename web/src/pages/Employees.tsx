@@ -29,6 +29,7 @@ export default function EmployeesPage() {
   return (
     <>
       <PageHead title="Employees" sub={q.data ? `${fmt.int(q.data.total)} employee records` : undefined}>
+        {can(P.EmployeesWrite) && <Link className="btn" to="/migration?import=employees">Import from spreadsheet</Link>}
         {can(P.EmployeesWrite) && <button className="btn primary" onClick={() => setShowNew(true)}>New employee</button>}
       </PageHead>
       <div className="card">
@@ -38,7 +39,11 @@ export default function EmployeesPage() {
           <select value={dept} onChange={e => { setDept(e.target.value); setOffset(0) }} aria-label="Department"><option value="">All departments</option>{depts.data?.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
         </div>
         <ErrorBox error={q.error} />
-        {q.isLoading ? <Loading /> : q.data!.items.length === 0 ? <Empty>No employees match.</Empty> : (
+        {q.isLoading ? <Loading /> : q.data!.items.length === 0 ? (
+          !search && !status && !dept && offset === 0
+            ? <Empty>No employees yet.{can(P.EmployeesWrite) && <> Add them one at a time with <b>New employee</b>, or load everyone at once: <Link to="/migration?import=employees">import a spreadsheet</Link> (CSV or Excel) with their details, statutory numbers, bank accounts and pay.</>}</Empty>
+            : <Empty>No employees match.</Empty>
+        ) : (
           <div className="table-wrap">
             <table>
               <thead><tr><th>No.</th><th>Name</th><th>Job title</th><th>Department</th><th>Branch</th><th>Type</th><th>Status</th><th>Hired</th>{can(P.SalaryRead) && <th className="num">Basic salary</th>}</tr></thead>

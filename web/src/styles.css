@@ -194,7 +194,7 @@ a.org-name:hover { color: var(--primary); }
   .org-card { box-shadow: none; break-inside: avoid; }
 }
 
-/* Go-live checklist on the Data migration page. */
+/* Go-live checklist on the Data import & migration page. */
 .checklist { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .checklist li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
 .checklist .tick { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--warn-soft); color: var(--warn); }
@@ -234,6 +234,22 @@ a.org-name:hover { color: var(--primary); }
 .doc-preview { display: block; width: 100%; height: min(75vh, 900px); border: 1px solid var(--border, #ddd); border-radius: 6px; background: var(--surface-2); }
 .doc-preview.image { height: auto; max-height: 75vh; overflow: auto; text-align: center; padding: 8px; }
 .doc-preview.image img { max-width: 100%; height: auto; }
+.doc-preview.docx { height: min(75vh, 900px); overflow: auto; padding: 16px; }
+.docx-page { max-width: 794px; margin: 0 auto; padding: 48px 56px; background: #fff; color: #1a1a1a; box-shadow: 0 1px 4px rgba(0,0,0,.15); font-family: Calibri, Carlito, 'Segoe UI', Arial, sans-serif; font-size: 11pt; line-height: 1.4; overflow-wrap: anywhere; }
+.docx-page p { margin: 0 0 6pt; }
+.docx-page h1, .docx-page h2, .docx-page h3, .docx-page h4 { color: #1a1a1a; margin: 12pt 0 6pt; text-transform: none; letter-spacing: normal; font-weight: 600; }
+.docx-page h2 { font-size: 16pt; } .docx-page h3 { font-size: 13pt; } .docx-page h4 { font-size: 11pt; }
+.docx-page .docx-title { font-size: 22pt; font-weight: 400; }
+.docx-page img { max-width: 100%; vertical-align: middle; }
+.docx-page a { color: #0b57d0; }
+.docx-page .docx-marker { display: inline-block; min-width: 1.6em; }
+.docx-page .docx-tab { white-space: pre; display: inline-block; min-width: 2em; }
+.docx-page .docx-table { border-collapse: collapse; width: 100%; margin: 6pt 0; }
+.docx-page .docx-table td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: top; color: #1a1a1a; background: #fff; }
+.docx-page .docx-table td.merged { border-top-color: transparent; }
+.docx-page .docx-table td p:last-child { margin-bottom: 0; }
+.docx-pagebreak { border: 0; border-top: 1px dashed #bbb; margin: 18pt -56px; }
+@media (max-width: 640px) { .docx-page { padding: 20px 16px; } .docx-pagebreak { margin: 18pt -16px; } }
 
 /* CRM */
 .pipeline { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px; margin: 16px 0; }

@@ -298,7 +298,7 @@ Notifications and webhooks are safe to dispatch from every server: each message 
 
 Plan about four months: load in month M−3, run parallel payrolls in M−2 and M−1, go live in M, then watch closely for two months. January go-lives are simplest: every P9 for the year then comes from Ecosys.
 
-1. **Start migration mode** (Administration → Data migration). From now on Ecosys can't approve, pay, finalise or export a return for filing, so a parallel run can never be paid by mistake.
+1. **Start migration mode** (Settings → Data import & migration). From now on Ecosys can't approve, pay, finalise or export a return for filing, so a parallel run can never be paid by mistake.
 2. **Set up the organisation:** companies, departments, branches, pay groups and pay components. Imports match departments and components by code or name and refuse ones that don't exist.
 3. **Import employees.** Download the template, or upload the old system's export as it is. Check the file and fix every row the check lists; nothing is saved until the whole file is clean. Then a second person verifies each bank account against the old system's last bank file. Payment files skip unverified accounts.
 4. **Import opening balances:** leave, loans and NSSF to date. For a switch after January, also import **pay to date** so P9s cover the whole year.

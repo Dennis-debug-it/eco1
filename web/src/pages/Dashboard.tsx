@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { api, fmt } from '../lib/api'
+import { P, useAuth } from '../lib/auth'
 import type { Dashboard } from '../lib/types'
 import { Badge, BarChart, Empty, ErrorBox, Loading, PageHead, Stat } from '../components/ui'
 
 export default function DashboardPage() {
+  const { can } = useAuth()
   const q = useQuery({ queryKey: ['dashboard'], queryFn: () => api.get<Dashboard>('/api/payroll/dashboard') })
   if (q.isLoading) return <Loading />
   if (q.error) return <ErrorBox error={q.error} />
@@ -16,6 +18,19 @@ export default function DashboardPage() {
   return (
     <>
       <PageHead title="Dashboard" sub="Latest approved payroll and workforce overview" />
+      {d.totalEmployees === 0 && can(P.EmployeesWrite) && <div className="card" style={{ marginBottom: 16 }}>
+        <h2>Getting started</h2>
+        <p className="small">There are no employees yet. Load your whole staff list in one go:</p>
+        <ol className="small" style={{ margin: '0 0 12px', paddingLeft: 20 }}>
+          <li>Download the employee template, or use your own spreadsheet: common column names from other payroll systems are recognised.</li>
+          <li>Upload it as CSV or Excel. Every row is checked first, and nothing is saved until the whole file is clean.</li>
+          <li>Import. You can undo the import until payroll uses it.</li>
+        </ol>
+        <div className="actions">
+          <Link className="btn primary" to="/migration?import=employees">Import employees</Link>
+          <Link className="btn" to="/employees">Add one at a time</Link>
+        </div>
+      </div>}
       <div className="grid c4">
         <Stat label="Total employees" value={fmt.int(d.totalEmployees)} hint={`${fmt.int(d.activeEmployees)} active`} />
         {pay && <>

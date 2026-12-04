@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, fmt, isoDate } from '../lib/api'
 import { P, useAuth } from '../lib/auth'
@@ -30,9 +31,9 @@ export default function MigrationPage() {
   const { can } = useAuth()
   return (
     <>
-      <PageHead title="Data migration" sub="Move this organisation in from its previous payroll system: load the data, reconcile parallel runs, then go live." />
-      <MigrationModeCard canManage={can(P.OrganisationManage)} />
+      <PageHead title="Data import & migration" sub="Load employees in bulk from a spreadsheet, whether you're setting up for the first time or moving from another payroll system." />
       {can(P.EmployeesWrite) && <ImportCard />}
+      <MigrationModeCard canManage={can(P.OrganisationManage)} />
       <HistoryCard />
       {can(P.OrganisationManage) && can(P.SalaryRead) && <ExportCard />}
     </>
@@ -61,7 +62,7 @@ function MigrationModeCard({ canManage }: { canManage: boolean }) {
       <ErrorBox error={start.error ?? cancel.error} />
       {m.live ? <p className="small">Live on Ecosys since {fmt.date(m.goLiveSignedAt!)}, signed by {m.goLiveSignedBy}. Ecosys pays from the period starting {fmt.date(m.goLiveFrom!)}.</p>
         : m.inMigration ? <p className="small">Since {fmt.date(m.startedAt!)} ({m.startedBy}). Payroll can be calculated and reconciled against the old system's register, but nothing can be approved, paid, finalised or filed until go-live is signed.</p>
-        : <p className="small">Turn this on before loading data. It stops any payroll being approved, paid or filed from Ecosys while the old system is still paying, so a parallel run can never be paid by mistake.</p>}
+        : <p className="small">Only for moving from another payroll system: turn it on before loading data. It stops any payroll being approved, paid or filed from Ecosys while the old system is still paying, so a parallel run can never be paid by mistake. Setting up payroll for the first time? You don't need it: import your employees above and run payroll as usual.</p>}
       {(m.inMigration || !m.live) && <ul className="checklist" aria-label="Go-live checklist">
         {m.checklist.map(c => <li key={c.key} className={c.done ? 'done' : ''}>
           <span aria-hidden className="tick">{c.done ? '✓' : c.required ? '!' : '–'}</span>
@@ -99,7 +100,12 @@ function GoLiveDialog({ status, onClose, onDone }: { status: MigrationStatus; on
 function ImportCard() {
   const qc = useQueryClient()
   const entities = useLegalEntities()
-  const [kind, setKind] = useState<Kind>('employees')
+  const [params] = useSearchParams()
+  const asked = kinds.find(k => k.id === params.get('import'))?.id
+  const [kind, setKind] = useState<Kind>(asked ?? 'employees')
+  const card = useRef<HTMLDivElement>(null)
+  // Arriving from "Import employees" (dashboard, employee list): bring the import into view.
+  useEffect(() => { if (asked) card.current?.scrollIntoView({ block: 'start' }) }, [asked])
   const [le, setLe] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -119,10 +125,10 @@ function ImportCard() {
   })
   const meta = kinds.find(k => k.id === kind)!
   return (
-    <div className="card">
-      <h2>Import</h2>
+    <div className="card" ref={card}>
+      <h2>Bulk import</h2>
       <Tabs value={kind} onChange={setKind} tabs={kinds.map(k => ({ id: k.id, label: k.label }))} />
-      <p className="small">{meta.what} Every row is checked first; nothing is saved unless the whole file is clean, and an import can be undone until payroll uses it.</p>
+      <p className="small">{meta.what} Every row is checked first; nothing is saved unless the whole file is clean, and an import can be undone until payroll uses it.{kind !== 'employees' && ' Only needed when moving from another payroll system part-way through a year.'}</p>
       <div className="toolbar">
         {(entities.data?.length ?? 0) > 1 && <select value={le} onChange={e => setLe(e.target.value)} aria-label="Company">{entities.data!.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
         <button className="btn sm" onClick={() => api.download(`/api/payroll/imports/${kind}/template.csv${le ? `?legalEntityId=${le}` : ''}`)}>Download template</button>

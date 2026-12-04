@@ -190,7 +190,7 @@ export default function App() {
       { to: '/email-settings', label: 'Email sender', show: can(P.OrganisationManage) },
       { to: '/data-protection', label: 'Data protection', show: can(P.OrganisationManage) },
       { to: '/integrations', label: 'Integrations & API', show: can(P.IntegrationsManage) },
-      { to: '/migration', label: 'Data migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage) },
+      { to: '/migration', label: 'Data import & migration', show: can(P.EmployeesWrite) || can(P.OrganisationManage) },
       { to: '/billing', label: 'Billing', show: !!b?.saas && !b.managed && can(P.BillingManage) },
     ] },
     { id: 'help', label: 'Help', icon: 'help', items: [
@@ -227,7 +227,7 @@ export default function App() {
         {!operatorOnly && <AnnouncementBanners />}
         {b?.maintenance && <div className="alert warn" role="status"><b>Maintenance in progress.</b> {b.maintenance.message} You can still view and export your records; changes are paused until it ends.</div>}
         {b && <SubscriptionBanner status={b} admin={can(P.BillingManage)} />}
-        {migration.data?.inMigration && <div className="alert info" role="status">Migration mode: payroll can be calculated and compared with the old system, but not approved, paid or filed until go-live is signed. <NavLink to="/migration">Data migration</NavLink></div>}
+        {migration.data?.inMigration && <div className="alert info" role="status">Migration mode: payroll can be calculated and compared with the old system, but not approved, paid or filed until go-live is signed. <NavLink to="/migration">Data import &amp; migration</NavLink></div>}
         <Routes>
           <Route path="/" element={employeeOnly ? <Navigate to="/self-service" replace /> : operatorOnly ? <Navigate to="/operator" replace /> : <DashboardPage />} />
           <Route path="/billing" element={<BillingPage />} />
